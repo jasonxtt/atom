@@ -33,7 +33,8 @@ concurrency:
 jobs:
   publish:
     name: Publish Linux packages to Telegram
-    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    # v0.4.4 was posted to the Telegram channel manually; auto-publish starts from later releases.
+    if: github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && github.event.release.tag_name != 'v0.4.4')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

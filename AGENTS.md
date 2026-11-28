@@ -22,3 +22,9 @@ Mac 的硬盘空间小，本项目的编译产物、缓存和临时测试文件�
 - **真机安装测试**在测试机上做：`vm92`（amd64，Debian 13，systemd，同时是构建机，2026-11-18 起可以随意安装和清理）、`n1`（arm64，Armbian/Debian 12，systemd）、`alpine`（amd64，Alpine 3.23，OpenRC）。
 - **`atom`（10.0.2.1）是生产网关，绝对不要在上面安装、升级、重启或修改任何东西。**
 - 汇报构建和测试结果时，写清楚是在哪台机器、哪个目录上跑的。
+
+## Telegram 发布频道（2026-11-29，用户定）
+
+- 频道为 **Atom发布频道**，GitHub Actions 仓库 Secret（`TG_API_ID`、`TG_API_HASH`、`TG_BOT_TOKEN`、`TG_CHANNEL`）已配置完成并通过只读权限校验（Bot：`@jasonxtt_atom_bot`）。
+- `v0.4.4` 已由用户手动发到频道，`.github/workflows/publish-telegram.yml` 已跳过 `v0.4.4` 的自动触发（避免在 GitHub 发布 `v0.4.4` 草稿时重复推送）。
+- 从下一个正式版本（`v0.4.5` 及以后）起，GitHub 正式 Release 发布后自动推送 4 个 Linux 主机包到 **Atom发布频道**。
