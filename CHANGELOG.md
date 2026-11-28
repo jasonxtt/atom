@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.4.3（2026-11-28，atomdns v0.7.0）
+
+### 内核更新
+- **升级 sing-box 至上游 v1.14.6**（基于 `v1.14.6` 重放 Atom 补丁，原为 `v1.14.4`）：
+  - 同步上游 `v1.14.5` / `v1.14.6` 的协议与稳定性修复，包含 NaiveProxy 升级至 `154.0.8037.49-2`、网络切换时 naive 出站卡顿/OOM 修复，以及 TProxy、DNS、TLS/ECH、Hysteria2 等多项修复。
+  - 适配上游 FakeIP 预留回收机制（`FakeIPReserve`），确保回收域名映射时同步清理对应的 Atom 出站绑定，行为与此前版本保持一致。
+- **mihomo**：保持基于上游 `v1.19.34`（对齐 `atom/fakeip-outbound` 分支提交 `fc2af93f`）。
+
+### 构建与发布
+- **全组件云端构建**：新增 GitHub Actions 云端发布流水线（`.github/workflows/release.yml`），统一在云端编译 `atomdns`（4 变体）+ WebUI、带 naive 的 `sing-box`（4 平台）、`mihomo` 与 `atom-installer`，自动完成打包、校验与 Ed25519 升级清单签名。
+
+### 降级
+- 本版本未改动配置格式，可直接用 `v0.4.2` 的 `install.sh --force` 降级回 v0.4.2。
+
 ## v0.4.2（2026-11-26，atomdns v0.7.0）
 
 ### 新增功能
