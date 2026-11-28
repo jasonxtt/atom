@@ -855,7 +855,10 @@ func TestResetStopsWhileAProgramOfAtomRuns(t *testing.T) {
 	if err := writeFileAtomic(p.Bin("atomdns"), sleep, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(p.Bin("atomdns"), "60")
+	// Keep argv[0] as "sleep" so multi-call binaries (Ubuntu 26.04 rust-coreutils, busybox)
+	// still dispatch to sleep while /proc/<pid>/exe points to p.Bin("atomdns").
+	cmd := exec.Command(p.Bin("atomdns"))
+	cmd.Args = []string{"sleep", "60"}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
