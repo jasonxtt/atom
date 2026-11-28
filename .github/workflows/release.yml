@@ -1,0 +1,323 @@
+name: Release
+
+# Builds all Atom components in GitHub Actions (atomdns + WebUI, sing-box with naive/cronet
+# for all 4 targets, mihomo, atom-installer), runs build-package.sh to assemble and verify
+# the 4 release packages, install.sh, SHA256SUMS, and signs atom-update-manifest.json.
+#
+# Required repository secret:
+#   SUBMODULES_TOKEN          Fine-grained PAT (Contents: Read-only) for atom, atom-core, sing-box, mihomo
+# Required when publish=true (optional for dry-run builds when publish=false):
+#   ATOM_RELEASE_SIGNING_KEY  Ed25519 PKCS#8 PEM private key used to sign atom-update-manifest.json
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Atom version (X.Y.Z, for example 0.4.3)
+        required: true
+        type: string
+      publish:
+        description: Create a Draft GitHub Release (requires ATOM_RELEASE_SIGNING_KEY)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: Validate inputs
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: Check version, secrets, and release state
+        id: check
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ inputs.publish }}
+          HAS_SUBMODULES_TOKEN: ${{ secrets.SUBMODULES_TOKEN != '' }}
+          HAS_SIGNING_KEY: ${{ secrets.ATOM_RELEASE_SIGNING_KEY != '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "version must look like X.Y.Z (for example 0.4.3), got: $VERSION" >&2
+            exit 1
+          fi
+          if [ "$HAS_SUBMODULES_TOKEN" != "true" ]; then
+            echo "missing secret SUBMODULES_TOKEN (Fine-grained PAT with Contents: Read-only on atom, atom-core, sing-box, mihomo)" >&2
+            exit 1
+          fi
+          if [ "$PUBLISH" = "true" ]; then
+            if [ "$HAS_SIGNING_KEY" != "true" ]; then
+              echo "publish=true requires secret ATOM_RELEASE_SIGNING_KEY" >&2
+              exit 1
+            fi
+            if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "release v$VERSION already exists" >&2
+              exit 1
+            fi
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+  build-atomdns:
+    name: Build atomdns and WebUI
+    needs: meta
+    # Pinned to ubuntu-22.04: glibc amd64 builds must not require glibc newer than 2.35
+    # (enforced by installer/scripts/build-package.sh).
+    runs-on: ubuntu-22.04
+    outputs:
+      atomdns_version: ${{ steps.meta.outputs.atomdns_version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          token: ${{ secrets.SUBMODULES_TOKEN }}
+          submodules: true
+
+      - name: Read atomdns crate version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="$(sed -n 's/^version = "\([^"]*\)"/\1/p' atomdns/rust/native-host/Cargo.toml | head -n 1)"
+          if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "failed to parse atomdns crate version: '$ver'" >&2
+            exit 1
+          fi
+          echo "atomdns_version=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=v$ver" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,aarch64-unknown-linux-gnu
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ hashFiles('atomdns/rust/Cargo.lock') }}
+          restore-keys: cargo-
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: atomdns/webui/package-lock.json
+
+      - name: Install cross toolchain and qemu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq qemu-user-static binutils-multiarch libc6-arm64-cross
+          pip install ziglang cargo-zigbuild
+
+      - name: Build atomdns (4 variants) and WebUI
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          VARIANTS="amd64 amd64-musl arm64 arm64-gnu" atomdns/scripts/build-rust-release.sh "$TAG" out-atomdns
+
+      - name: Verify atomdns artifacts
+        working-directory: out-atomdns
+        run: |
+          set -euo pipefail
+          ls -lh
+          tar -tzf atom-webui.tar.gz | head -n 20
+          for variant in amd64 amd64-musl arm64 arm64-gnu; do
+            mkdir "verify-${variant}"
+            tar -xzf "atomdns-linux-${variant}.tar.gz" -C "verify-${variant}"
+            file "verify-${variant}/atomdns"
+            case "${variant}" in
+              amd64|arm64-gnu)
+                need="$(objdump -T "verify-${variant}/atomdns" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)"
+                echo "${variant} needs ${need}"
+                [ "$(printf '%s\nGLIBC_2.35\n' "${need}" | sort -V | tail -n 1)" = "GLIBC_2.35" ]
+                ;;
+            esac
+            case "${variant}" in
+              arm64-gnu) export QEMU_LD_PREFIX=/usr/aarch64-linux-gnu ;;
+              *) unset QEMU_LD_PREFIX ;;
+            esac
+            "./verify-${variant}/atomdns" version
+            rm -rf "verify-${variant}"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: atomdns-artifacts
+          path: out-atomdns/*
+          retention-days: 1
+          if-no-files-found: error
+
+  build-sing-box:
+    name: Build sing-box (${{ matrix.target }})
+    needs: meta
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [amd64, arm64, amd64-musl, arm64-musl]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          token: ${{ secrets.SUBMODULES_TOKEN }}
+          submodules: true
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: sing-box/go.mod
+          cache-dependency-path: sing-box/go.sum
+
+      - name: Ensure gpgv and sing-box tags
+        run: |
+          set -euo pipefail
+          command -v gpgv >/dev/null || (sudo apt-get update && sudo apt-get install -y gpgv)
+          git -C sing-box describe --tags >/dev/null 2>&1 || git -C sing-box fetch --tags
+          echo "sing-box version: $(git -C sing-box describe --tags)"
+
+      - name: Build sing-box with naive outbound
+        env:
+          GOPATH: /home/runner/go
+        run: |
+          set -euo pipefail
+          installer/scripts/build-sing-box.sh \
+            --sing-box-dir sing-box \
+            --out out-sing-box \
+            --work "$RUNNER_TEMP/naive" \
+            --targets "${{ matrix.target }}"
+          git -C sing-box rev-parse HEAD > "out-sing-box/sing-box-commit-${{ matrix.target }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sing-box-${{ matrix.target }}
+          path: out-sing-box/*
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    name: Assemble and verify packages
+    needs: [meta, build-atomdns, build-sing-box]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          token: ${{ secrets.SUBMODULES_TOKEN }}
+          submodules: true
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: sing-box/go.mod
+          cache: false
+
+      - name: Download atomdns artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: atomdns-artifacts
+          path: atomdns-out
+
+      - name: Download sing-box binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: sing-box-*
+          merge-multiple: true
+          path: sing-box-bin
+
+      - name: Verify sing-box commits and submodule tags
+        run: |
+          set -euo pipefail
+          git -C sing-box describe --tags >/dev/null 2>&1 || git -C sing-box fetch --tags
+          git -C mihomo describe --tags >/dev/null 2>&1 || git -C mihomo fetch --tags
+          want_commit="$(git -C sing-box rev-parse HEAD)"
+          for t in amd64 arm64 amd64-musl arm64-musl; do
+            test -f "sing-box-bin/sing-box-$t"
+            got_commit="$(cat "sing-box-bin/sing-box-commit-$t")"
+            if [ "$got_commit" != "$want_commit" ]; then
+              echo "sing-box-$t commit mismatch: $got_commit != $want_commit" >&2
+              exit 1
+            fi
+            chmod 0755 "sing-box-bin/sing-box-$t"
+          done
+          echo "$want_commit" > sing-box-bin/sing-box-commit
+          echo "sing-box: $(git -C sing-box describe --tags)"
+          echo "mihomo:   $(git -C mihomo describe --tags --always)"
+
+      - name: Build Atom release packages
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          ATOMDNS_VERSION: ${{ needs.build-atomdns.outputs.atomdns_version }}
+          SIGNING_KEY_PEM: ${{ secrets.ATOM_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          KEY_FILE=""
+          cleanup() { [ -z "$KEY_FILE" ] || rm -f "$KEY_FILE"; }
+          trap cleanup EXIT
+          if [ -n "$SIGNING_KEY_PEM" ]; then
+            KEY_FILE="$RUNNER_TEMP/atom-release.pem"
+            (umask 077 && printf '%s\n' "$SIGNING_KEY_PEM" > "$KEY_FILE")
+          fi
+          installer/scripts/build-package.sh \
+            --version "$VERSION" \
+            --atomdns-dir atomdns-out \
+            --atomdns-version "$ATOMDNS_VERSION" \
+            --sing-box-bin sing-box-bin \
+            --out dist \
+            ${KEY_FILE:+--signing-key "$KEY_FILE"}
+
+      - name: Smoke-check built packages
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          (cd dist && sha256sum -c SHA256SUMS)
+          mkdir -p verify
+          tar -xzf "dist/atom-$VERSION-linux-amd64.tar.gz" -C verify
+          pkg="verify/atom-$VERSION"
+          cat "$pkg/manifest.json"
+          jq -e '.["sing-box"].naive == true' "$pkg/manifest.json" >/dev/null
+          "$pkg/bin/atom-installer" version
+          "$pkg/bin/atomdns" version
+          "$pkg/bin/sing-box" version | tee /dev/stderr | grep -q 'with_naive_outbound'
+          "$pkg/bin/mihomo" -v
+          rm -rf verify
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: atom-release-${{ needs.meta.outputs.version }}
+          path: dist/*
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Create Draft GitHub Release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --target "${{ github.sha }}" \
+            --title "atom $TAG" \
+            --generate-notes
+          echo "Created Draft Release $TAG. Review notes, publish it, then run the Docker workflow with tag=$TAG."
