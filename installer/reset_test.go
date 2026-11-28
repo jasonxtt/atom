@@ -842,27 +842,45 @@ func TestResetStopsWhileTheOldDNSServiceRuns(t *testing.T) {
 	}
 }
 
+func TestHelperSleep(t *testing.T) {
+	if os.Getenv("ATOM_HELPER_SLEEP") != "1" {
+		return
+	}
+	fmt.Println("ready")
+	time.Sleep(time.Minute)
+}
+
 // A program of atom still running (the service manager lost track of it) stops the reset as well.
 func TestResetStopsWhileAProgramOfAtomRuns(t *testing.T) {
 	p := Paths{Root: t.TempDir(), UnitDir: t.TempDir()}
 	installedWithServices(t, p)
 	shortStopWait(t)
 	fakeSystemctl(t, "")
-	sleep, err := os.ReadFile("/bin/sleep")
+	exe, err := os.Executable()
 	if err != nil {
-		t.Skip(err)
-	}
-	if err := writeFileAtomic(p.Bin("atomdns"), sleep, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Keep argv[0] as "sleep" so multi-call binaries (Ubuntu 26.04 rust-coreutils, busybox)
-	// still dispatch to sleep while /proc/<pid>/exe points to p.Bin("atomdns").
-	cmd := exec.Command(p.Bin("atomdns"))
-	cmd.Args = []string{"sleep", "60"}
+	bin, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(p.Bin("atomdns"), bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(p.Bin("atomdns"), "-test.run=^TestHelperSleep$")
+	cmd.Env = append(os.Environ(), "ATOM_HELPER_SLEEP=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer cmd.Process.Kill()
+	var buf [16]byte
+	if _, err := stdout.Read(buf[:]); err != nil {
+		t.Fatalf("helper did not start: %v", err)
+	}
 	_, err = uninstallForReset(p, []string{"backup"}, &recLogger{})
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("atomdns（进程 %d）", cmd.Process.Pid)) {
 		t.Fatalf("the process is named: %v", err)
