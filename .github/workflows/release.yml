@@ -311,6 +311,11 @@ jobs:
           "$pkg/bin/atomdns" version
           "$pkg/bin/sing-box" version | tee /dev/stderr | grep -q 'with_naive_outbound'
           "$pkg/bin/mihomo" -v
+          test -x "$pkg/install.sh"
+          bash -n "$pkg/install.sh"
+          if [ -f dist/atom-update-manifest.json ]; then
+            test -f "$pkg/package-signature.json"
+          fi
           rm -rf verify
 
       - uses: actions/upload-artifact@v7

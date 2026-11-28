@@ -11,10 +11,15 @@
 # slow or not reachable), unpacks it into a private staging directory under /opt/atom and starts the installation wizard, whose address
 # it prints.
 #
+# Offline usage (single package from release or Telegram channel):
+#   tar -xzf atom-<version>-linux-<arch>.tar.gz && sudo bash atom-<version>/install.sh
+# Or with a standalone install.sh:
+#   sudo bash install.sh --pkg /path/to/atom-<version>-linux-<arch>.tar.gz
+#
 # Environment (all optional):
 #   ATOM_MIRRORS  prefixes put before the GitHub address, tried in turn after the direct download
 #   ATOM_REPO     owner/name of the GitHub repository that holds the release
-#   ATOM_PKG      a local package file or a URL to use instead of downloading the release
+#   ATOM_PKG      a local package file or a URL to use instead of downloading the release (same as --pkg)
 #   ATOM_SHA256   the sha256 the package must have (default: the one of this script's version for the
 #                 package picked for this machine);
 #                 "skip" turns the check off, for a package of your own
@@ -22,12 +27,45 @@ set -euo pipefail
 
 ATOM_VERSION="@VERSION@"
 ATOM_REPO="${ATOM_REPO:-@REPO@}"
+ATOM_BUNDLED="@BUNDLED@"
 ATOM_MIRRORS="${ATOM_MIRRORS-https://gh-proxy.com/ https://ghfast.top/ https://down.mxw.xx.kg/ https://gh.noki.icu/}"
 
 ROOT=/opt/atom
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'atom: %s\n' "$*" >&2; exit 1; }
+
+ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --pkg)
+      [ $# -ge 2 ] || die "--pkg 需要指定安装包路径或地址"
+      ATOM_PKG="$2"
+      shift 2
+      ;;
+    --pkg=*)
+      ATOM_PKG="${1#--pkg=}"
+      shift
+      ;;
+    *)
+      ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
+
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+LOCAL_PKG_DIR=""
+if [ -z "${ATOM_PKG:-}" ] && [ -n "$SCRIPT_DIR" ] && [ -x "$SCRIPT_DIR/bin/atom-installer" ] && [ -f "$SCRIPT_DIR/manifest.json" ]; then
+  LOCAL_PKG_DIR="$SCRIPT_DIR"
+fi
+if [ "$ATOM_BUNDLED" = 1 ] && [ -z "$LOCAL_PKG_DIR" ] && [ -z "${ATOM_PKG:-}" ]; then
+  die "请先完整解压离线安装包，再运行解压目录中的 install.sh"
+fi
 
 # pick_package ARCH ID: prints "<package suffix> <sha256>", or fails when the combination is not supported.
 pick_package() {
@@ -78,23 +116,51 @@ elif command -v rc-service >/dev/null && [ -d /run/openrc ]; then
 else
   die "需要 systemd 或 OpenRC"
 fi
-for c in curl tar sha256sum; do
-  command -v "$c" >/dev/null || die "缺少命令 $c$([ "${ID:-}" = alpine ] && echo "（apk add $c）")"
-done
+if [ -z "$LOCAL_PKG_DIR" ]; then
+  need_cmds="tar sha256sum"
+  case "${ATOM_PKG:-}" in
+    ""|http://*|https://*) need_cmds="curl $need_cmds" ;;
+  esac
+  for c in $need_cmds; do
+    command -v "$c" >/dev/null || die "缺少命令 $c$([ "${ID:-}" = alpine ] && echo "（apk add $c）")"
+  done
+fi
 if ! command -v ss >/dev/null; then
   say "安装 iproute2…"
   if [ "$ID" = alpine ]; then
-    apk add --quiet iproute2 || die "安装 iproute2 失败"
+    apk add --quiet iproute2 || die "安装 iproute2 失败（若为纯离线环境，请提前安装 iproute2 后重试）"
   else
-    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iproute2 >/dev/null || die "安装 iproute2 失败"
+    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iproute2 >/dev/null || die "安装 iproute2 失败（若为纯离线环境，请提前安装 iproute2 后重试）"
   fi
 fi
 
 PICK="$(pick_package "$ARCH" "$ID")" || die "没有适合这台机器的包（$ARCH，$ID）"
 read -r PKG_SUFFIX PKG_SHA256 <<<"$PICK"
-ATOM_SHA256="${ATOM_SHA256:-$PKG_SHA256}"
+if [ -z "${ATOM_SHA256:-}" ]; then
+  if [ -n "$PKG_SHA256" ]; then
+    ATOM_SHA256="$PKG_SHA256"
+  elif [ "$ATOM_BUNDLED" = 1 ]; then
+    ATOM_SHA256="skip"
+  fi
+fi
 ASSET="atom-${ATOM_VERSION}-linux-${PKG_SUFFIX}.tar.gz"
 RELEASE_URL="https://github.com/${ATOM_REPO}/releases/download/v${ATOM_VERSION}/${ASSET}"
+
+check_pkg_manifest() {
+  local dir="$1" pkg_arch pkg_libc want_arch want_libc
+  [ -f "$dir/manifest.json" ] || die "安装包缺少 manifest.json"
+  pkg_arch="$(sed -n 's/.*"arch": *"\([^"]*\)".*/\1/p' "$dir/manifest.json" | head -1)"
+  pkg_libc="$(sed -n 's/.*"libc": *"\([^"]*\)".*/\1/p' "$dir/manifest.json" | head -1)"
+  want_arch="${PKG_SUFFIX%-musl}"
+  want_libc="glibc"
+  case "$PKG_SUFFIX" in *-musl) want_libc="musl" ;; esac
+  if [ -n "$pkg_arch" ] && [ "$pkg_arch" != "$want_arch" ]; then
+    die "安装包架构不匹配（包内：${pkg_arch}，本机：${want_arch}），请使用 ${ASSET}"
+  fi
+  if [ -n "$pkg_libc" ] && [ "$pkg_libc" != "$want_libc" ]; then
+    die "安装包系统类型不匹配（包内：${pkg_libc}，本机：${want_libc}），请使用 ${ASSET}"
+  fi
+}
 
 PIDFILE="$ROOT/run/installer.pid"
 wizard_active() {
@@ -115,6 +181,7 @@ if [ "$INIT" = systemd ]; then STOP_HINT="systemctl stop atom-installer"; else S
 stop_wizard() {
   local wport code install_code
   wizard_active || return 0
+  command -v curl >/dev/null || die "安装器在运行，但缺少 curl 无法自动关闭。确认没有安装在进行后执行：$STOP_HINT，再重新运行"
   wport="$(sed -n 's/.*"port": *\([0-9]*\).*/\1/p' "$ROOT/run/installer.json" 2>/dev/null || true)"
   [ -n "$wport" ] || die "安装器在运行但找不到它的端口。确认没有安装在进行后执行：$STOP_HINT"
   install_code="$(sed -n 's/.*"code": *"\([0-9]\{6\}\)".*/\1/p' "$ROOT/run/installer.json" 2>/dev/null || true)"
@@ -208,20 +275,30 @@ download() {
   return 1
 }
 
-if [ -n "${ATOM_PKG:-}" ]; then
-  case "$ATOM_PKG" in
-    http://*|https://*) say "下载 $ATOM_PKG"; fetch "$ATOM_PKG" "$PKGFILE" || die "下载失败" ;;
-    *) [ -f "$ATOM_PKG" ] || die "找不到 $ATOM_PKG"; cp "$ATOM_PKG" "$PKGFILE" ;;
-  esac
-  verify "$PKGFILE" || die "ATOM_PKG 的 sha256 和脚本里的不一致（自己的包请设置 ATOM_SHA256=<sha256> 或 skip）"
+if [ -n "$LOCAL_PKG_DIR" ]; then
+  check_pkg_manifest "$LOCAL_PKG_DIR"
+  say "使用本地离线包：${LOCAL_PKG_DIR}"
+  stop_wizard
+  mkdir -p "$ROOT"
+  PKG="$(mktemp -d "$ROOT/pkg.XXXXXX")"
+  cp -a "$LOCAL_PKG_DIR/." "$PKG/" || die "复制离线安装包失败"
 else
-  download || die "所有来源都下载失败。可以设置 ATOM_MIRRORS（加速前缀）或 ATOM_PKG（本地包或地址）后重试"
-fi
+  if [ -n "${ATOM_PKG:-}" ]; then
+    case "$ATOM_PKG" in
+      http://*|https://*) say "下载 $ATOM_PKG"; fetch "$ATOM_PKG" "$PKGFILE" || die "下载失败" ;;
+      *) [ -f "$ATOM_PKG" ] || die "找不到 $ATOM_PKG"; cp "$ATOM_PKG" "$PKGFILE" ;;
+    esac
+    verify "$PKGFILE" || die "ATOM_PKG 的 sha256 和脚本里的不一致（自己的包请设置 ATOM_SHA256=<sha256> 或 skip）"
+  else
+    download || die "所有来源都下载失败。可以设置 ATOM_MIRRORS（加速前缀）或 --pkg / ATOM_PKG（本地包或地址）后重试"
+  fi
 
-stop_wizard
-mkdir -p "$ROOT"
-PKG="$(mktemp -d "$ROOT/pkg.XXXXXX")"
-tar -xzf "$PKGFILE" -C "$PKG" --strip-components=1 || die "解包失败"
+  stop_wizard
+  mkdir -p "$ROOT"
+  PKG="$(mktemp -d "$ROOT/pkg.XXXXXX")"
+  tar -xzf "$PKGFILE" -C "$PKG" --strip-components=1 || die "解包失败"
+  check_pkg_manifest "$PKG"
+fi
 [ -x "$PKG/bin/atom-installer" ] || die "包里没有 atom-installer"
 
 # the first installation may have finished while the package was downloaded: it is upgraded then

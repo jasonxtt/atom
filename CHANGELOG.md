@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.4.4（2026-11-28，atomdns v0.7.0）
+
+### 新增功能
+- **单包离线安装与升级**：每个 Linux 发布包（`.tar.gz`）内部现在自带 `install.sh`，从 GitHub Release 或 Telegram「Atom发布频道」下载对应平台的单个 `.tar.gz` 后，解压并运行 `sudo bash atom-0.4.4/install.sh` 即可完成全新安装或命令行升级，无需联网下载安装包；独立 `install.sh` 同时新增 `--pkg <路径>` 参数，离线模式不再强依赖 `curl`，并自动核对包内架构与 libc。
+- **面板离线包上传升级**：在「设置 → 系统 → 系统更新」新增「离线包升级」按钮，可直接上传官方 `.tar.gz` 安装包完成升级（Rust 管理 API 流式转发至维护服务，不占整包内存，仅允许升级到比当前更新的版本）。
+- **包内 Ed25519 完整性签名**：打包时使用发布私钥对每个 `.tar.gz` 内的全部文件生成 `package-signature.json`，面板离线上传时由本机内嵌公钥逐文件验签，拒绝篡改包、多余未签名文件与错误平台包，并复用现有配置预检、自动备份与失败回滚机制。
+
+### 构建与发布
+- **Telegram 频道自动发布**：新增 `.github/workflows/publish-telegram.yml` 与 `installer/scripts/publish-telegram.py`，使用 MTProto（Telethon + Bot Token，突破 Bot API 50 MB 限制）在正式 Release 发布后自动校验并将 4 个 Linux 主机安装包推送至 Telegram 发布频道，也支持本地手动执行。
+
+### 降级
+- 本版本未改动配置格式，可直接用 `v0.4.3` 的 `install.sh --force` 降级回 v0.4.3。
+
 ## v0.4.3（2026-11-28，atomdns v0.7.0）
 
 ### 内核更新

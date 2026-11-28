@@ -21,7 +21,7 @@ func (c containerMaint) handler(w http.ResponseWriter, r *http.Request) {
 		c.services(w)
 	case r.Method == "POST" && r.URL.Path == "/restart":
 		c.restartService(w, r)
-	case r.URL.Path == "/upgrade" || r.URL.Path == "/check":
+	case r.URL.Path == "/upgrade" || r.URL.Path == "/upgrade/upload" || r.URL.Path == "/check":
 		writeErr(w, 400, "容器版通过更换镜像更新")
 	case r.Method == "GET" && r.URL.Path == "/network":
 		c.network(w)

@@ -26,6 +26,27 @@ apk add bash curl && curl -fsSL https://github.com/jasonxtt/atom/releases/latest
 
 脚本按架构和系统选择安装包，下载后校验 sha256。GitHub 慢或者连不上时，会依次换用几个加速地址。准备好后，终端里会打印向导的网址和 6 位安装码：
 
+### 离线安装
+
+也可以先从 GitHub Release 或 Telegram「Atom发布频道」下载对应平台的 1 个 `.tar.gz` 安装包并传到目标机器：
+
+| 系统 | 架构（`uname -m`） | 安装包后缀 |
+|---|---|---|
+| Debian / Ubuntu | `x86_64` | `amd64` |
+| Debian / Ubuntu | `aarch64` | `arm64` |
+| Alpine | `x86_64` | `amd64-musl` |
+| Alpine | `aarch64` | `arm64-musl` |
+
+解压后直接运行包内自带的 `install.sh`（无需联网下载安装包）：
+
+```bash
+tar -xzf atom-<版本>-linux-<后缀>.tar.gz && sudo bash atom-<版本>/install.sh
+```
+
+Alpine 上先确保已安装 `bash`（`apk add bash`），然后去掉 `sudo` 运行 `bash atom-<版本>/install.sh`。若机器处于**彻底断网**环境，请提前在系统中安装好 `nftables` 和 `iproute2`（网关/回包经主路由模式还需 `procps`，Alpine 还需 `logrotate`），安装器检测到已有命令后会直接跳过联网安装依赖。
+
+准备好后，终端里会打印向导的网址和 6 位安装码：
+
 ```text
 atom 安装器已就绪，请在浏览器打开：
   http://10.0.0.77:9996/

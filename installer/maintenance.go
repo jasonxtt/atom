@@ -102,6 +102,7 @@ type maintenance struct {
 	confirm   chan struct{}
 	reload    chan struct{}
 	reloading bool
+	uploading bool
 }
 
 func (m *maintenance) save(job maintenanceJob) error {
@@ -173,6 +174,10 @@ func (m *maintenance) overview(w http.ResponseWriter) {
 
 func (m *maintenance) handler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == "POST" && r.URL.Path == "/upgrade/upload" {
+		m.startOfflineUpgrade(w, r)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	switch {
 	case r.Method == "GET" && r.URL.Path == "/":
@@ -235,7 +240,7 @@ func (m *maintenance) start(w http.ResponseWriter, r *http.Request) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.reloading || (m.job != nil && (!m.job.Done || m.job.Blocking)) {
+	if m.reloading || m.uploading || (m.job != nil && (!m.job.Done || m.job.Blocking)) {
 		writeErr(w, 409, "已有维护任务进行中或等待恢复")
 		return
 	}
@@ -297,6 +302,158 @@ func (m *maintenance) start(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	writeResp(w, 202, m.job)
+}
+
+func sanitizeUploadFilename(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	raw = strings.ReplaceAll(raw, "\\", "/")
+	if idx := strings.LastIndex(raw, "/"); idx >= 0 {
+		raw = raw[idx+1:]
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if b.Len()+len(string(r)) > 96 {
+			break
+		}
+		b.WriteRune(r)
+	}
+	name := strings.TrimSpace(b.String())
+	if name == "." || name == ".." {
+		return ""
+	}
+	return name
+}
+
+func (m *maintenance) startOfflineUpgrade(w http.ResponseWriter, r *http.Request) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
+	_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))
+
+	pubKey, err := decodeUpdatePublicKey()
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if r.ContentLength == 0 {
+		writeErr(w, 400, "请先选择离线安装包")
+		return
+	}
+	if r.ContentLength > maxUploadPackage {
+		writeErr(w, 400, "离线安装包超过大小限制（最大 256 MB）")
+		return
+	}
+
+	m.mu.Lock()
+	if m.reloading || m.uploading || (m.job != nil && (!m.job.Done || m.job.Blocking)) {
+		m.mu.Unlock()
+		writeErr(w, 409, "已有维护任务进行中或等待恢复")
+		return
+	}
+	lock, err := operationLock(m.paths)
+	if err != nil {
+		m.mu.Unlock()
+		writeErr(w, 409, err.Error())
+		return
+	}
+	st, err := loadState(m.paths)
+	if err != nil || !st.Complete {
+		lock.Close()
+		m.mu.Unlock()
+		writeErr(w, 503, "没有已完成的 Atom 安装")
+		return
+	}
+	m.uploading = true
+	m.mu.Unlock()
+
+	started := false
+	var stage string
+	defer func() {
+		if !started {
+			m.mu.Lock()
+			m.uploading = false
+			m.mu.Unlock()
+			if stage != "" {
+				_ = os.RemoveAll(stage)
+			}
+			lock.Close()
+		}
+	}()
+
+	if err := os.MkdirAll(m.paths.Run(""), 0o755); err != nil {
+		writeErr(w, 500, "无法准备临时目录")
+		return
+	}
+	stage, err = os.MkdirTemp(m.paths.Run(""), "update-upload-")
+	if err != nil {
+		writeErr(w, 500, "无法创建临时目录")
+		return
+	}
+	archive := filepath.Join(stage, "package.tar.gz")
+	f, err := os.OpenFile(archive, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		writeErr(w, 500, "无法写入离线安装包")
+		return
+	}
+	limited := http.MaxBytesReader(w, r.Body, maxUploadPackage)
+	n, copyErr := io.Copy(f, limited)
+	closeErr := f.Close()
+	if copyErr != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(copyErr, &maxErr) {
+			writeErr(w, 400, "离线安装包超过大小限制（最大 256 MB）")
+			return
+		}
+		writeErr(w, 400, fmt.Sprintf("接收离线安装包失败：%v", copyErr))
+		return
+	}
+	if closeErr != nil {
+		writeErr(w, 500, fmt.Sprintf("保存离线安装包失败：%v", closeErr))
+		return
+	}
+	if n == 0 {
+		writeErr(w, 400, "上传的离线安装包为空")
+		return
+	}
+
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		writeErr(w, 500, "无法创建维护任务")
+		return
+	}
+	source := "本地离线包"
+	if name := sanitizeUploadFilename(r.Header.Get("X-Atom-Filename")); name != "" {
+		source = "离线包 · " + name
+	}
+	job := maintenanceJob{
+		ID:     hex.EncodeToString(random[:]),
+		Kind:   "upgrade",
+		Phase:  "validating",
+		Source: source,
+	}
+
+	m.mu.Lock()
+	m.uploading = false
+	if err := m.save(job); err != nil {
+		m.mu.Unlock()
+		writeErr(w, 500, "无法记录维护任务")
+		return
+	}
+	respJob := *m.job
+	started = true
+	m.mu.Unlock()
+
+	go func() {
+		defer lock.Close()
+		defer os.RemoveAll(stage)
+		m.runOfflineUpgrade(st, respJob, stage, archive, pubKey, lock)
+	}()
+	writeResp(w, 202, &respJob)
 }
 
 // holdWrites drains HTTP mutations already in progress. Later requests see

@@ -30,7 +30,7 @@ func configureOpenRCLogs(p Paths, log Logger) error {
 			return err
 		}
 		if err := runCmd(log, 10*time.Minute, "apk", "add", "--no-cache", "logrotate"); err != nil {
-			return err
+			return fmt.Errorf("安装 logrotate 失败；若为纯离线环境请提前安装 logrotate 后重试：%w", err)
 		}
 		ch.PkgInstalled = append(ch.PkgInstalled, "logrotate")
 		if err := saveChanges(p, ch); err != nil {

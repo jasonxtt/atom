@@ -69,7 +69,7 @@ func main() {
 		os.Exit(cmdUpgrade(args))
 	case "uninstall":
 		os.Exit(cmdUninstall(args))
-	case "maintenance", "apply-panel-upgrade", "update-public-key", "sign-update":
+	case "maintenance", "apply-panel-upgrade", "update-public-key", "sign-update", "sign-package":
 		var err error
 		switch os.Args[1] {
 		case "maintenance":

@@ -77,9 +77,12 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 UPDATE_PUBLIC_KEY=""
+HOST_INSTALLER=""
 if [ -n "$SIGNING_KEY" ]; then
   SIGNING_KEY="$(cd "$(dirname "$SIGNING_KEY")" && pwd)/$(basename "$SIGNING_KEY")"
-  UPDATE_PUBLIC_KEY="$(cd "$INSTALLER" && go run . update-public-key "$SIGNING_KEY")"
+  HOST_INSTALLER="$STAGE/host-atom-installer"
+  (cd "$INSTALLER" && go build -o "$HOST_INSTALLER" .)
+  UPDATE_PUBLIC_KEY="$("$HOST_INSTALLER" update-public-key "$SIGNING_KEY")"
 fi
 rm -f "$OUT/atom-update-manifest.json"
 
@@ -169,6 +172,15 @@ for p in $PACKAGES; do
   "installer": {"commit": "$(commit "$ATOM_ROOT")", "sha256": "$(sha256 "$PKG/bin/atom-installer")"}
 }
 JSON
+  sed -e "s|@VERSION@|$VERSION|g" -e "s|@REPO@|$REPO|g" -e "s|@BUNDLED@|1|g" \
+      -e "s|@SHA256_AMD64@||g" -e "s|@SHA256_ARM64@||g" \
+      -e "s|@SHA256_AMD64_MUSL@||g" -e "s|@SHA256_ARM64_MUSL@||g" \
+      "$HERE/install.sh.in" > "$PKG/install.sh"
+  chmod 0755 "$PKG/install.sh"
+  bash -n "$PKG/install.sh"
+  if [ -n "$SIGNING_KEY" ]; then
+    "$HOST_INSTALLER" sign-package "$SIGNING_KEY" "$PKG" "$VERSION" "$arch" "$libc"
+  fi
   ARCHIVE="$OUT/$NAME-linux-$pkgname.tar.gz"
   rm -f "$ARCHIVE"
   mktar "$STAGE/$pkgname" "$ARCHIVE" "$NAME"
@@ -177,7 +189,7 @@ JSON
 done
 
 sha_of() { for e in $SHAS; do [ "${e%%=*}" = "$1" ] && echo "${e#*=}"; done; }
-sed -e "s|@VERSION@|$VERSION|g" -e "s|@REPO@|$REPO|g" \
+sed -e "s|@VERSION@|$VERSION|g" -e "s|@REPO@|$REPO|g" -e "s|@BUNDLED@|0|g" \
     -e "s|@SHA256_AMD64@|$(sha_of amd64)|g" -e "s|@SHA256_ARM64@|$(sha_of arm64)|g" \
     -e "s|@SHA256_AMD64_MUSL@|$(sha_of amd64-musl)|g" -e "s|@SHA256_ARM64_MUSL@|$(sha_of arm64-musl)|g" \
     "$HERE/install.sh.in" > "$OUT/install.sh"
@@ -189,7 +201,7 @@ bash -n "$OUT/install.sh"
 echo "wrote $OUT/install.sh, $OUT/SHA256SUMS"
 
 if [ -n "$SIGNING_KEY" ]; then
-  (cd "$INSTALLER" && go run . sign-update "$SIGNING_KEY" "$OUT" "$VERSION")
+  "$HOST_INSTALLER" sign-update "$SIGNING_KEY" "$OUT" "$VERSION"
   (cd "$OUT" && printf '%s  %s\n' "$(sha256 atom-update-manifest.json)" atom-update-manifest.json >> SHA256SUMS)
   echo "wrote $OUT/atom-update-manifest.json"
 fi

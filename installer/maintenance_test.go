@@ -1,14 +1,18 @@
 package main
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -384,4 +388,262 @@ func TestAdoptOperationLockSetsCloseOnExec(t *testing.T) {
 		t.Fatalf("operation lock leaked to grandchild: %v", err)
 	}
 	next.Close()
+}
+
+func makeTarGzFromDir(t *testing.T, rootDir, topName string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	err := filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(rootDir, p)
+		if err != nil {
+			return err
+		}
+		tarName := topName
+		if rel != "." {
+			tarName = topName + "/" + filepath.ToSlash(rel)
+		}
+		if d.IsDir() {
+			return tw.WriteHeader(&tar.Header{Name: tarName + "/", Mode: 0o755, Typeflag: tar.TypeDir})
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if err := tw.WriteHeader(&tar.Header{
+			Name:     tarName,
+			Mode:     int64(info.Mode().Perm()),
+			Size:     int64(len(data)),
+			Typeflag: tar.TypeReg,
+		}); err != nil {
+			return err
+		}
+		_, err = tw.Write(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestSignedPackageDirVerification(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for rel, content := range map[string]string{
+		"manifest.json":       `{"version":"1.2.3","arch":"amd64","libc":"glibc"}`,
+		"bin/atom-installer":  "installer",
+		"bin/atomdns":         "atomdns",
+		"config/config.yaml":  "port: 80\n",
+		"install.sh":          "#!/usr/bin/env bash\n",
+	} {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := signPackageDir(dir, "1.2.3", "amd64", "glibc", priv); err != nil {
+		t.Fatal(err)
+	}
+	got, err := verifyPackageDir(dir, pub)
+	if err != nil || got.Version != "1.2.3" || got.Arch != "amd64" || got.Libc != "glibc" {
+		t.Fatalf("verify valid package: %+v %v", got, err)
+	}
+
+	// Extra unsigned file must be rejected.
+	extra := filepath.Join(dir, "evil.sh")
+	if err := os.WriteFile(extra, []byte("evil"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyPackageDir(dir, pub); err == nil {
+		t.Fatal("accepted package with extra unsigned file")
+	}
+	_ = os.Remove(extra)
+
+	// Tampered file must be rejected.
+	if err := os.WriteFile(filepath.Join(dir, "bin", "atomdns"), []byte("tampered"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyPackageDir(dir, pub); err == nil {
+		t.Fatal("accepted package with tampered binary")
+	}
+
+	// Wrong public key must be rejected.
+	otherPub, _, _ := ed25519.GenerateKey(rand.Reader)
+	if err := os.WriteFile(filepath.Join(dir, "bin", "atomdns"), []byte("atomdns"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyPackageDir(dir, otherPub); err == nil {
+		t.Fatal("accepted package with wrong public key")
+	}
+}
+
+func TestExtractPackageArchiveRejectsSymlinkAndTraversal(t *testing.T) {
+	makeArchive := func(h *tar.Header, body string) string {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			if _, err := tw.Write([]byte(body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = tw.Close()
+		_ = gz.Close()
+		p := filepath.Join(t.TempDir(), "bad.tar.gz")
+		if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	sym := makeArchive(&tar.Header{Name: "atom-1.0.0/link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}, "")
+	if err := extractPackageArchive(sym, t.TempDir()); err == nil {
+		t.Fatal("accepted symlink in package archive")
+	}
+	trav := makeArchive(&tar.Header{Name: "../escape", Mode: 0o644, Size: 1, Typeflag: tar.TypeReg}, "x")
+	if err := extractPackageArchive(trav, t.TempDir()); err == nil {
+		t.Fatal("accepted path traversal in package archive")
+	}
+}
+
+func TestOfflineUpgradeValidationChecks(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPub := updatePublicKey
+	oldOS := osReleasePath
+	oldArch := hostArch
+	t.Cleanup(func() {
+		updatePublicKey = oldPub
+		osReleasePath = oldOS
+		hostArch = oldArch
+	})
+	updatePublicKey = base64.RawStdEncoding.EncodeToString(pub)
+	osFile := filepath.Join(t.TempDir(), "os-release")
+	if err := os.WriteFile(osFile, []byte("ID=debian\nVERSION_ID=\"12\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	osReleasePath = osFile
+	hostArch = func() string { return "amd64" }
+
+	buildPkgArchive := func(version, arch, libc string, tamper bool) []byte {
+		pkgDir := t.TempDir()
+		manifest := fmt.Sprintf(`{"version":%q,"arch":%q,"libc":%q}`, version, arch, libc)
+		for rel, content := range map[string]string{
+			"manifest.json":             manifest,
+			"bin/atom-installer":        "#!/bin/sh\nexit 0\n",
+			"bin/atomdns":               "#!/bin/sh\nexit 1\n",
+			"config/config_custom.yaml": "api:\n  http: \"0.0.0.0:80\"\n",
+		} {
+			full := filepath.Join(pkgDir, filepath.FromSlash(rel))
+			_ = os.MkdirAll(filepath.Dir(full), 0o755)
+			_ = os.WriteFile(full, []byte(content), 0o755)
+		}
+		if err := signPackageDir(pkgDir, version, arch, libc, priv); err != nil {
+			t.Fatal(err)
+		}
+		if tamper {
+			_ = os.WriteFile(filepath.Join(pkgDir, "bin", "atomdns"), []byte("tampered"), 0o755)
+		}
+		return makeTarGzFromDir(t, pkgDir, "atom-"+version)
+	}
+
+	runUpload := func(t *testing.T, body []byte) (int, maintenanceJob) {
+		t.Helper()
+		p := Paths{Root: filepath.Join(t.TempDir(), "atom")}
+		if err := os.MkdirAll(p.Data(), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeJSON(p.State(), InstallState{Version: "0.4.3", Complete: true, Topology: "bypass", PanelPort: 80}); err != nil {
+			t.Fatal(err)
+		}
+		if err := saveChanges(p, &Changes{}); err != nil {
+			t.Fatal(err)
+		}
+		m := &maintenance{paths: p, reload: make(chan struct{}, 1)}
+		req := httptest.NewRequest("POST", "/upgrade/upload", bytes.NewReader(body))
+		req.Header.Set("X-Atom-Filename", "atom-test.tar.gz")
+		w := httptest.NewRecorder()
+		m.handler(w, req)
+		if w.Code != 202 {
+			return w.Code, maintenanceJob{}
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			j := m.snapshot()
+			if j.Done {
+				return w.Code, j
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("offline upgrade job did not finish in time")
+		return 0, maintenanceJob{}
+	}
+
+	// Empty body rejected synchronously.
+	if code, _ := runUpload(t, nil); code != 400 {
+		t.Fatalf("empty upload: got %d, want 400", code)
+	}
+
+	// Same version rejected.
+	if code, job := runUpload(t, buildPkgArchive("0.4.3", "amd64", "glibc", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "不高于当前版本") {
+		t.Fatalf("same version: code=%d job=%+v", code, job)
+	}
+
+	// Older version (downgrade) rejected.
+	if code, job := runUpload(t, buildPkgArchive("0.4.2", "amd64", "glibc", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "不高于当前版本") {
+		t.Fatalf("downgrade: code=%d job=%+v", code, job)
+	}
+
+	// Wrong arch rejected.
+	if code, job := runUpload(t, buildPkgArchive("0.4.4", "arm64", "glibc", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "平台不匹配") {
+		t.Fatalf("wrong arch: code=%d job=%+v", code, job)
+	}
+
+	// Wrong libc rejected.
+	if code, job := runUpload(t, buildPkgArchive("0.4.4", "amd64", "musl", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "平台不匹配") {
+		t.Fatalf("wrong libc: code=%d job=%+v", code, job)
+	}
+
+	// Tampered package rejected before running atomdns check.
+	if code, job := runUpload(t, buildPkgArchive("0.4.4", "amd64", "glibc", true)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "校验失败") {
+		t.Fatalf("tampered package: code=%d job=%+v", code, job)
+	}
+
+	// Valid newer signed package passes verification and proceeds to candidate atomdns check.
+	if code, job := runUpload(t, buildPkgArchive("0.4.4", "amd64", "glibc", false)); code != 202 || job.Version != "0.4.4" || job.Phase != "failed" || !strings.Contains(job.Error, "候选版本无法读取现有配置") {
+		t.Fatalf("valid signed package should reach atomdns check: code=%d job=%+v", code, job)
+	}
+
+	// Container deployment refuses offline upload.
+	cm := containerMaintenance(Paths{Root: t.TempDir(), Container: true})
+	cw := httptest.NewRecorder()
+	cm.handler(cw, httptest.NewRequest("POST", "/upgrade/upload", bytes.NewReader([]byte("x"))))
+	if cw.Code != 400 {
+		t.Fatalf("container upload: got %d, want 400", cw.Code)
+	}
 }

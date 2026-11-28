@@ -166,6 +166,78 @@ func extractTarGz(archive, dir string) error {
 	}
 }
 
+const (
+	maxPackageExtractedBytes   int64 = 1 << 30 // 1 GiB uncompressed cap for uploaded packages
+	maxPackageExtractedEntries       = 4096
+)
+
+// extractPackageArchive unpacks an untrusted package .tar.gz with strict entry type, count, and size limits.
+func extractPackageArchive(archive, dir string) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("安装包不是有效的 tar.gz 文件：%w", err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	root := filepath.Clean(dir) + string(os.PathSeparator)
+	var total int64
+	entries := 0
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("解包失败：%w", err)
+		}
+		entries++
+		if entries > maxPackageExtractedEntries {
+			return fmt.Errorf("安装包包含过多条目")
+		}
+		target := filepath.Join(dir, h.Name)
+		if target != filepath.Clean(dir) && !strings.HasPrefix(target, root) {
+			return fmt.Errorf("安装包路径越界：%q", h.Name)
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if h.Size < 0 || total+h.Size > maxPackageExtractedBytes {
+				return fmt.Errorf("安装包解压后体积超出限制")
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_EXCL, os.FileMode(h.Mode)&0o755|0o644)
+			if err != nil {
+				return fmt.Errorf("解包文件 %s 失败：%w", h.Name, err)
+			}
+			remaining := maxPackageExtractedBytes - total
+			n, copyErr := io.Copy(out, io.LimitReader(tr, remaining+1))
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			if n > remaining {
+				return fmt.Errorf("安装包解压后体积超出限制")
+			}
+			total += n
+		default:
+			return fmt.Errorf("安装包包含不支持的文件类型：%q", h.Name)
+		}
+	}
+}
+
 // installWebUI replaces <data>/ui/main with the contents of the WebUI package.
 func installWebUI(archive, dataDir string) error {
 	ui := filepath.Join(dataDir, "ui")

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,11 @@ import (
 	"time"
 )
 
+var (
+	osReleasePath = "/etc/os-release"
+	hostArch      = func() string { return runtime.GOARCH }
+)
+
 func (m *maintenance) runUpdate(st *InstallState, job maintenanceJob, operation *os.File) {
 	if err := m.update(st, job, operation); err != nil {
 		current := m.snapshot()
@@ -22,6 +28,80 @@ func (m *maintenance) runUpdate(st *InstallState, job maintenanceJob, operation 
 			m.failed(err)
 		}
 	}
+}
+
+func (m *maintenance) runOfflineUpgrade(st *InstallState, job maintenanceJob, stage, archive string, pubKey ed25519.PublicKey, operation *os.File) {
+	if err := m.offlineUpgrade(st, job, stage, archive, pubKey, operation); err != nil {
+		current := m.snapshot()
+		if current.Blocking {
+			m.rollback(current, err)
+		} else {
+			m.failed(err)
+		}
+	}
+}
+
+func (m *maintenance) offlineUpgrade(st *InstallState, job maintenanceJob, stage, archive string, pubKey ed25519.PublicKey, operation *os.File) error {
+	osRelease, err := os.ReadFile(osReleasePath)
+	if err != nil {
+		return err
+	}
+	arch := hostArch()
+	platform, err := updatePlatform(arch, parseOSRelease(string(osRelease))["ID"])
+	if err != nil {
+		return err
+	}
+	expectedLibc := "glibc"
+	if platform != arch {
+		expectedLibc = "musl"
+	}
+
+	extractDir := filepath.Join(stage, "extracted")
+	if err := os.MkdirAll(extractDir, 0o755); err != nil {
+		return err
+	}
+	if err := extractPackageArchive(archive, extractDir); err != nil {
+		return err
+	}
+	_ = os.Remove(archive)
+
+	entries, err := os.ReadDir(extractDir)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 1 || !entries[0].IsDir() || !strings.HasPrefix(entries[0].Name(), "atom-") {
+		return fmt.Errorf("离线安装包结构无效")
+	}
+	pkg := filepath.Join(extractDir, entries[0].Name())
+
+	signedPkg, err := verifyPackageDir(pkg, pubKey)
+	if err != nil {
+		return err
+	}
+	if entries[0].Name() != "atom-"+signedPkg.Version {
+		return fmt.Errorf("离线安装包目录名与签名版本不符")
+	}
+	var manifest struct {
+		Version string `json:"version"`
+		Arch    string `json:"arch"`
+		Libc    string `json:"libc"`
+	}
+	if err := readJSON(filepath.Join(pkg, "manifest.json"), &manifest); err != nil {
+		return fmt.Errorf("离线安装包缺少有效的 manifest.json")
+	}
+	if manifest.Version != signedPkg.Version || manifest.Arch != signedPkg.Arch || manifest.Libc != signedPkg.Libc {
+		return fmt.Errorf("离线安装包 manifest.json 与签名信息不符")
+	}
+	if signedPkg.Arch != arch || signedPkg.Libc != expectedLibc {
+		return fmt.Errorf("离线安装包平台不匹配（包为 %s/%s，本机需要 %s/%s）", signedPkg.Arch, signedPkg.Libc, arch, expectedLibc)
+	}
+	if compareVersions(signedPkg.Version, st.Version) <= 0 {
+		return fmt.Errorf("离线包版本 %s 不高于当前版本 %s（同版本重装或降级请使用命令行 --force）", signedPkg.Version, st.Version)
+	}
+	if err := m.change(func(job *maintenanceJob) { job.Version = signedPkg.Version }); err != nil {
+		return err
+	}
+	return m.commitValidatedPackage(st, pkg, signedPkg.Version, stage, operation)
 }
 
 func (m *maintenance) update(st *InstallState, job maintenanceJob, operation *os.File) error {
@@ -37,11 +117,12 @@ func (m *maintenance) update(st *InstallState, job maintenanceJob, operation *os
 	if err != nil {
 		return err
 	}
-	osRelease, err := os.ReadFile("/etc/os-release")
+	osRelease, err := os.ReadFile(osReleasePath)
 	if err != nil {
 		return err
 	}
-	platform, err := updatePlatform(runtime.GOARCH, parseOSRelease(string(osRelease))["ID"])
+	arch := hostArch()
+	platform, err := updatePlatform(arch, parseOSRelease(string(osRelease))["ID"])
 	if err != nil {
 		return err
 	}
@@ -85,13 +166,19 @@ func (m *maintenance) update(st *InstallState, job maintenanceJob, operation *os
 		return err
 	}
 	expectedLibc := "glibc"
-	if platform != runtime.GOARCH {
+	if platform != arch {
 		expectedLibc = "musl"
 	}
-	if manifest.Version != release.Version || manifest.Arch != runtime.GOARCH || manifest.Libc != expectedLibc {
+	if manifest.Version != release.Version || manifest.Arch != arch || manifest.Libc != expectedLibc {
 		return fmt.Errorf("升级包内部的版本或平台与发布清单不符")
 	}
-	ins := &Installer{Paths: p, Version: release.Version, PkgDir: pkg}
+	return m.commitValidatedPackage(st, pkg, release.Version, stage, operation)
+}
+
+func (m *maintenance) commitValidatedPackage(st *InstallState, pkg, targetVersion, stage string, operation *os.File) error {
+	p := m.paths
+	log := stderrLogger{}
+	ins := &Installer{Paths: p, Version: targetVersion, PkgDir: pkg}
 	if _, err := loadChanges(p); err != nil {
 		return err
 	}

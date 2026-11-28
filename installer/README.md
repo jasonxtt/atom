@@ -44,7 +44,7 @@ atom 安装器已就绪，请在浏览器打开：
 /opt/atom/bin/atom-installer uninstall --purge  # 连数据一起删
 ```
 
-脚本的环境变量：`ATOM_MIRRORS`（加速前缀，空格分隔，设成空串就只直连）、`ATOM_REPO`（owner/name）、`ATOM_PKG`（本地包文件或地址，代替下载）、`ATOM_SHA256`（包必须有的 sha256，`skip` 关闭校验）。
+脚本支持 `--pkg <本地包或地址>`（等同环境变量 `ATOM_PKG`），其余环境变量：`ATOM_MIRRORS`（加速前缀，空格分隔，设成空串就只直连）、`ATOM_REPO`（owner/name）、`ATOM_SHA256`（包必须有的 sha256，`skip` 关闭校验）。每个 `.tar.gz` 内部也自带 `install.sh`，解压后运行 `sudo bash atom-<版本>/install.sh` 即可直接离线全新安装或升级。
 
 ## 装到哪里
 
@@ -104,6 +104,18 @@ installer/scripts/build-package.sh --version 0.2.0 --atomdns-dir DIR \
   --signing-key /secure/path/atom-release.pem
 ```
 
-也可在发布环境设置 `ATOM_RELEASE_SIGNING_KEY_FILE`。私钥保存在发布环境，打包命令会把对应公钥嵌入安装器并生成 `atom-update-manifest.json`。将清单和四个原名安装包一同附在 `jasonxtt/atom` 的正式 `vX.Y.Z` Release 上，同时上传 `install.sh` 与 `SHA256SUMS`。面板通过上个已安装版本中的公钥验证清单，因此下一版须使用同一密钥签名。
+也可在发布环境设置 `ATOM_RELEASE_SIGNING_KEY_FILE`。私钥保存在发布环境，打包命令会把对应公钥嵌入安装器，为每个 `.tar.gz` 内部写入 `package-signature.json`（用于面板离线包上传验签），并生成 `atom-update-manifest.json`（用于面板在线升级验签）。将清单和四个原名安装包一同附在 `jasonxtt/atom` 的正式 `vX.Y.Z` Release 上，同时上传 `install.sh` 与 `SHA256SUMS`。面板通过上个已安装版本中的公钥验证签名，因此下一版须使用同一密钥签名。
+
+### 同步发布到 Telegram 频道
+
+由于官方 Bot HTTP API 单文件上传限制为 50 MB，而 Linux 安装包约 58–65 MB，仓库提供了基于 MTProto（Telethon + Bot Token，支持最大 2 GB）的自动发布工作流 `.github/workflows/publish-telegram.yml` 和脚本 `installer/scripts/publish-telegram.py`（仅发布 4 个 Linux 主机包）：
+
+- **自动发布**：在 GitHub 仓库 Secrets 配置 `TG_API_ID`、`TG_API_HASH`（来自 my.telegram.org）、`TG_BOT_TOKEN`（`@BotFather`，需将 Bot 设为频道管理员并授予发消息权限）与 `TG_CHANNEL`（频道 `@用户名` 或 `-100...` ID）。正式 Release 发布后自动推送，也可在 Actions 中手动触发（支持 `dry_run` 演练）。
+- **本地手动发布**：
+  ```bash
+  pip install telethon cryptg
+  TG_API_ID=... TG_API_HASH=... TG_BOT_TOKEN=... TG_CHANNEL=@your_channel \
+    python3 installer/scripts/publish-telegram.py --dist /path/to/dist --version 0.4.4
+  ```
 
 开发包可省略签名参数，保留 Shell 安装和面板网络设置功能。

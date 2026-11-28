@@ -326,17 +326,17 @@ func ensureDeps(p Paths, needSysctl bool, j Logger) error {
 	}
 	if alpine {
 		if err := runCmd(j, 5*time.Minute, "apk", "update"); err != nil {
-			return err
+			return fmt.Errorf("更新 apk 索引以安装系统依赖（%s）失败；若为纯离线环境请提前安装这些包后重试：%w", strings.Join(need, " "), err)
 		}
 		if err := runCmd(j, 10*time.Minute, "apk", append([]string{"add"}, need...)...); err != nil {
-			return err
+			return fmt.Errorf("安装系统依赖（%s）失败；若为纯离线环境请提前安装这些包后重试：%w", strings.Join(need, " "), err)
 		}
 	} else {
 		if err := runCmd(j, 5*time.Minute, "apt-get", "update"); err != nil {
-			return err
+			return fmt.Errorf("更新 apt 索引以安装系统依赖（%s）失败；若为纯离线环境请提前安装这些包后重试：%w", strings.Join(need, " "), err)
 		}
 		if err := runCmd(j, 10*time.Minute, "apt-get", append([]string{"install", "-y", "--no-install-recommends"}, need...)...); err != nil {
-			return err
+			return fmt.Errorf("安装系统依赖（%s）失败；若为纯离线环境请提前安装这些包后重试：%w", strings.Join(need, " "), err)
 		}
 	}
 	for _, n := range need {

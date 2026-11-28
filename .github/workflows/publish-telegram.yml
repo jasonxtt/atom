@@ -1,0 +1,115 @@
+name: Publish to Telegram
+
+# Publishes the 4 Linux packages of a GitHub Release to the Atom Telegram channel using
+# MTProto (Telethon + Bot Token), which supports files > 50 MB (up to 2 GB).
+#
+# Required repository secrets:
+#   TG_API_ID     Telegram API ID (https://my.telegram.org)
+#   TG_API_HASH   Telegram API hash (https://my.telegram.org)
+#   TG_BOT_TOKEN  Bot token from @BotFather (bot must be channel admin with post permission)
+#   TG_CHANNEL    Channel @username or numeric ID (-100...)
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v0.4.4
+        required: true
+        type: string
+      dry_run:
+        description: Verify packages and render messages without posting to Telegram
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-telegram-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish Linux packages to Telegram
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Resolve version and verify secrets
+        id: meta
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          HAS_API_ID: ${{ secrets.TG_API_ID != '' }}
+          HAS_API_HASH: ${{ secrets.TG_API_HASH != '' }}
+          HAS_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN != '' }}
+          HAS_CHANNEL: ${{ secrets.TG_CHANNEL != '' }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "tag must look like v0.4.4, got: $TAG" >&2
+            exit 1
+          fi
+          if [ "$DRY_RUN" != "true" ]; then
+            if [ "$HAS_API_ID" != "true" ] || [ "$HAS_API_HASH" != "true" ] || [ "$HAS_BOT_TOKEN" != "true" ] || [ "$HAS_CHANNEL" != "true" ]; then
+              echo "missing required Telegram secrets: TG_API_ID, TG_API_HASH, TG_BOT_TOKEN, TG_CHANNEL" >&2
+              exit 1
+            fi
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern SHA256SUMS \
+            --pattern "atom-$VERSION-linux-amd64.tar.gz" \
+            --pattern "atom-$VERSION-linux-arm64.tar.gz" \
+            --pattern "atom-$VERSION-linux-amd64-musl.tar.gz" \
+            --pattern "atom-$VERSION-linux-arm64-musl.tar.gz"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          (
+            cd dist
+            grep -E " atom-$VERSION-linux-(amd64|arm64|amd64-musl|arm64-musl)\.tar\.gz$" SHA256SUMS > SHA256SUMS.linux
+            test "$(wc -l < SHA256SUMS.linux)" = 4
+            sha256sum -c SHA256SUMS.linux
+          )
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Telethon
+        if: ${{ !inputs.dry_run }}
+        run: pip install --no-cache-dir telethon cryptg
+
+      - name: Post release to Telegram channel
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+        run: |
+          set -euo pipefail
+          args=(
+            --dist dist
+            --version "$VERSION"
+            --notes notes.md
+            --repo "$GITHUB_REPOSITORY"
+          )
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 installer/scripts/publish-telegram.py "${args[@]}"
