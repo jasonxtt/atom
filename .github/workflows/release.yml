@@ -68,6 +68,20 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: Test installer
+        working-directory: installer
+        run: |
+          go vet ./...
+          go test ./...
+
   build-atomdns:
     name: Build atomdns and WebUI
     needs: meta

@@ -122,7 +122,7 @@ if [ -n "$SINGBOX_BIN" ]; then
   done
 fi
 
-(cd "$INSTALLER" && go vet ./... && go test ./... >/dev/null)
+(cd "$INSTALLER" && go vet ./... && go test ./...)
 for arch in amd64 arm64; do
   mkdir -p "$STAGE/build/$arch"
   (cd "$INSTALLER" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$VERSION -X main.updatePublicKey=$UPDATE_PUBLIC_KEY" \
