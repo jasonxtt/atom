@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Publish Atom Linux and container offline packages to a Telegram channel via MTProto (Bot Token).
+"""Publish Atom Linux and RouterOS container packages to a Telegram channel via MTProto (Bot Token).
 
 Telegram's hosted Bot HTTP API limits file uploads to 50 MB, while Atom Linux packages are
 ~58-65 MB and container tars are ~255 MB. Using MTProto (Telethon) with a bot token supports
 up to 2 GB per file without requiring a personal Telegram account or a self-hosted Bot API server.
+
+All packages and the release summary are sent together as a single Telegram document album
+message (no per-file captions, no SHA-256 text in the post; checksums are still verified locally
+before uploading).
 
 Environment variables (or matching CLI flags):
   TG_API_ID     Telegram API ID from https://my.telegram.org
@@ -23,20 +27,13 @@ import re
 import sys
 from pathlib import Path
 
-LINUX_PACKAGES = [
-    ("amd64", "Linux（Debian / Ubuntu）· x86_64", "tar -xzf {name} && sudo bash atom-{version}/install.sh"),
-    ("arm64", "Linux（Debian / Ubuntu）· ARM64", "tar -xzf {name} && sudo bash atom-{version}/install.sh"),
-    ("amd64-musl", "Linux（Alpine）· x86_64", "apk add bash && tar -xzf {name} && bash atom-{version}/install.sh"),
-    ("arm64-musl", "Linux（Alpine）· ARM64", "apk add bash && tar -xzf {name} && bash atom-{version}/install.sh"),
-]
-
-CONTAINER_PACKAGES = [
-    ("amd64", "RouterOS 容器 · x86_64"),
-    ("arm64", "RouterOS 容器 · ARM64"),
-]
+LINUX_SUFFIXES = ("amd64", "arm64", "amd64-musl", "arm64-musl")
+CONTAINER_ARCHES = ("amd64", "arm64")
 
 VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
-MAX_MESSAGE_LEN = 3900
+TAG_RE = re.compile(r"<[^>]+>")
+# Telegram limits media/album captions to 1024 parsed characters.
+MAX_CAPTION_LEN = 1000
 
 
 def sha256_file(path: Path) -> str:
@@ -51,6 +48,10 @@ def format_size(size: int) -> str:
     return f"{size / (1024 * 1024):.1f} MB"
 
 
+def parsed_text_len(html_text: str) -> int:
+    return len(html.unescape(TAG_RE.sub("", html_text)))
+
+
 def parse_checksum_lines(text: str, expected: dict[str, str]) -> None:
     for line in text.splitlines():
         parts = line.strip().split()
@@ -63,7 +64,7 @@ def load_expected_checksums(dist: Path, version: str) -> dict[str, str]:
     sums_file = dist / "SHA256SUMS"
     if sums_file.is_file():
         parse_checksum_lines(sums_file.read_text(encoding="utf-8"), expected)
-    for arch, _ in CONTAINER_PACKAGES:
+    for arch in CONTAINER_ARCHES:
         sha_file = dist / f"atom-{version}-container-{arch}.tar.sha256"
         if sha_file.is_file():
             parse_checksum_lines(sha_file.read_text(encoding="utf-8"), expected)
@@ -72,10 +73,11 @@ def load_expected_checksums(dist: Path, version: str) -> dict[str, str]:
 
 def collect_packages(dist: Path, version: str) -> list[dict[str, object]]:
     expected = load_expected_checksums(dist, version)
+    names = [f"atom-{version}-linux-{s}.tar.gz" for s in LINUX_SUFFIXES] + [
+        f"atom-{version}-container-{a}.tar" for a in CONTAINER_ARCHES
+    ]
     items: list[dict[str, object]] = []
-
-    for suffix, label, cmd_tpl in LINUX_PACKAGES:
-        name = f"atom-{version}-linux-{suffix}.tar.gz"
+    for name in names:
         path = dist / name
         if not path.is_file():
             raise SystemExit(f"missing package: {path}")
@@ -84,93 +86,31 @@ def collect_packages(dist: Path, version: str) -> list[dict[str, object]]:
             raise SystemExit(
                 f"SHA-256 mismatch for {name}: got {digest}, expected {expected[name]}"
             )
-        items.append(
-            {
-                "kind": "linux",
-                "key": f"linux-{suffix}",
-                "suffix": suffix,
-                "label": label,
-                "name": name,
-                "cmd": cmd_tpl.format(name=name, version=version),
-                "path": path,
-                "size": path.stat().st_size,
-                "sha256": digest,
-            }
-        )
-
-    for arch, label in CONTAINER_PACKAGES:
-        name = f"atom-{version}-container-{arch}.tar"
-        path = dist / name
-        if not path.is_file():
-            raise SystemExit(f"missing container package: {path}")
-        digest = sha256_file(path)
-        if name in expected and expected[name] != digest:
-            raise SystemExit(
-                f"SHA-256 mismatch for {name}: got {digest}, expected {expected[name]}"
-            )
-        items.append(
-            {
-                "kind": "container",
-                "key": f"container-{arch}",
-                "suffix": arch,
-                "label": label,
-                "name": name,
-                "cmd": "",
-                "path": path,
-                "size": path.stat().st_size,
-                "sha256": digest,
-            }
-        )
-
+        items.append({"name": name, "path": path, "size": path.stat().st_size})
     return items
 
 
-def build_announcement(
-    version: str, repo: str, items: list[dict[str, object]], notes_text: str
-) -> str:
+def build_caption(version: str, repo: str, notes_text: str) -> str:
     tag = f"v{version}"
     release_url = f"https://github.com/{repo}/releases/tag/{tag}"
 
     header = f"<b>Atom {html.escape(tag)} 发布</b>\n\n"
-    usage = (
-        "<b>安装与升级</b>\n"
-        f"• Linux / LXC 全新安装或升级：解压对应 <code>.tar.gz</code> 后执行 <code>sudo bash atom-{html.escape(version)}/install.sh</code>（Alpine 需先 <code>apk add bash</code>）\n"
-        "• 面板离线升级（v0.4.4+）：「设置 → 系统 → 系统更新 → 离线包升级」直接上传对应 <code>.tar.gz</code>\n"
-        "• RouterOS 容器（7.21+）：上传对应 <code>.tar</code> 至数据盘后用 <code>/container add file=...</code> 导入，数据卷挂载 <code>/opt/atom/data</code>\n\n"
-    )
-    sha_lines = [f"{item['key']}: {item['sha256']}" for item in items]
-    checksums = "<b>SHA-256</b>\n<pre>" + html.escape("\n".join(sha_lines)) + "</pre>\n\n"
     footer = f'GitHub Release: <a href="{html.escape(release_url, quote=True)}">{html.escape(tag)}</a>'
 
     notes_block = ""
     cleaned_notes = notes_text.strip()
     if cleaned_notes:
-        budget = MAX_MESSAGE_LEN - len(header) - len(usage) - len(checksums) - len(footer) - 64
-        if budget > 120:
+        prefix = "<b>更新说明</b>\n"
+        suffix = "\n\n"
+        fixed_len = parsed_text_len(header + prefix + suffix + footer)
+        budget = MAX_CAPTION_LEN - fixed_len
+        if budget > 40:
             excerpt = cleaned_notes
             if len(excerpt) > budget:
-                excerpt = excerpt[: budget - 20].rstrip() + "\n…（完整说明见 GitHub Release）"
-            notes_block = f"<b>更新说明</b>\n{html.escape(excerpt)}\n\n"
+                excerpt = excerpt[: budget - 16].rstrip() + "\n…（完整说明见 Release）"
+            notes_block = f"{prefix}{html.escape(excerpt)}{suffix}"
 
-    return header + notes_block + usage + checksums + footer
-
-
-def build_caption(version: str, item: dict[str, object]) -> str:
-    if item["kind"] == "container":
-        name = str(item["name"])
-        return (
-            f"<b>Atom v{html.escape(version)}</b> · {html.escape(str(item['label']))}\n"
-            f"<pre><code class=\"language-text\">/container add file=&lt;路径&gt;/{html.escape(name)} interface=atom root-dir=&lt;路径&gt;/atom mountlists=atom logging=yes start-on-boot=yes</code></pre>\n"
-            f"数据卷挂载：<code>/opt/atom/data</code>\n"
-            f"文件：<code>{html.escape(name)}</code>（{format_size(int(item['size']))}）\n"
-            f"SHA-256：<code>{html.escape(str(item['sha256']))}</code>"
-        )
-    return (
-        f"<b>Atom v{html.escape(version)}</b> · {html.escape(str(item['label']))}\n"
-        f"<pre><code class=\"language-bash\">{html.escape(str(item['cmd']))}</code></pre>\n"
-        f"文件：<code>{html.escape(str(item['name']))}</code>（{format_size(int(item['size']))}）\n"
-        f"SHA-256：<code>{html.escape(str(item['sha256']))}</code>"
-    )
+    return header + notes_block + footer
 
 
 def parse_channel(raw: str) -> int | str:
@@ -219,12 +159,11 @@ async def publish(
     api_hash: str,
     bot_token: str,
     channel: int | str,
-    announcement: str,
-    version: str,
+    caption: str,
     items: list[dict[str, object]],
 ) -> None:
     try:
-        from telethon import TelegramClient
+        from telethon import TelegramClient, types
         from telethon.sessions import MemorySession
     except ImportError as exc:
         raise SystemExit(
@@ -235,35 +174,47 @@ async def publish(
     await client.start(bot_token=bot_token)
     try:
         entity = await client.get_input_entity(channel)
-        await client.send_message(
-            entity,
-            announcement,
-            parse_mode="html",
-            link_preview=False,
-            silent=False,
-        )
-        print("Sent release announcement.")
-        for item in items:
+        media = []
+        for idx, item in enumerate(items, 1):
             path = item["path"]
             assert isinstance(path, Path)
-            caption = build_caption(version, item)
-            print(f"Uploading {path.name} ({format_size(int(item['size']))})...")
-            await client.send_file(
-                entity,
-                file=str(path),
-                caption=caption,
-                parse_mode="html",
-                force_document=True,
-                silent=True,
+            print(
+                f"[{idx}/{len(items)}] Uploading {path.name} ({format_size(int(item['size']))})...",
+                flush=True,
             )
-            print(f"Uploaded {path.name}.")
+            uploaded = await client.upload_file(
+                str(path),
+                file_name=path.name,
+                part_size_kb=512,
+            )
+            mime = "application/gzip" if path.name.endswith(".gz") else "application/x-tar"
+            media.append(
+                types.InputMediaUploadedDocument(
+                    file=uploaded,
+                    mime_type=mime,
+                    attributes=[types.DocumentAttributeFilename(file_name=path.name)],
+                )
+            )
+            print(f"[{idx}/{len(items)}] Uploaded {path.name}.", flush=True)
+
+        # Document albums render the caption of the last item below the entire group;
+        # leaving all other items empty keeps individual files free of side captions.
+        captions = [""] * (len(media) - 1) + [caption]
+        await client.send_file(
+            entity,
+            file=media,
+            caption=captions,
+            parse_mode="html",
+            silent=False,
+        )
+        print(f"Sent single album message with {len(media)} files and release notes.")
     finally:
         await client.disconnect()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Publish Atom Linux and container packages to Telegram channel"
+        description="Publish Atom Linux and RouterOS container packages to Telegram channel as a single album"
     )
     parser.add_argument("--dist", required=True, type=Path, help="Directory with release packages")
     parser.add_argument("--version", required=True, help="Atom version X.Y.Z")
@@ -273,7 +224,7 @@ def main() -> int:
     parser.add_argument("--api-id", default=os.environ.get("TG_API_ID", ""), help="Telegram API ID")
     parser.add_argument("--api-hash", default=os.environ.get("TG_API_HASH", ""), help="Telegram API hash")
     parser.add_argument("--bot-token", default=os.environ.get("TG_BOT_TOKEN", ""), help="Telegram Bot token")
-    parser.add_argument("--dry-run", action="store_true", help="Verify files and print messages without sending")
+    parser.add_argument("--dry-run", action="store_true", help="Verify files and print message without sending")
     parser.add_argument("--check-auth", action="store_true", help="In --dry-run mode, also verify Telegram bot login and channel post permission without posting")
     args = parser.parse_args()
 
@@ -283,15 +234,14 @@ def main() -> int:
 
     items = collect_packages(args.dist, version)
     notes_text = args.notes.read_text(encoding="utf-8") if args.notes and args.notes.is_file() else ""
-    announcement = build_announcement(version, args.repo, items, notes_text)
+    caption = build_caption(version, args.repo, notes_text)
 
     if args.dry_run:
-        print("=== ANNOUNCEMENT ===")
-        print(announcement)
-        print("\n=== PACKAGES ===")
+        print("=== ALBUM FILES (no per-file captions) ===")
         for item in items:
-            print(build_caption(version, item))
-            print("---")
+            print(f"- {item['name']} ({format_size(int(item['size']))})")
+        print(f"\n=== ALBUM CAPTION ({parsed_text_len(caption)} chars) ===")
+        print(caption)
         if args.check_auth:
             missing = [
                 name
@@ -335,8 +285,7 @@ def main() -> int:
             api_hash=args.api_hash.strip(),
             bot_token=args.bot_token.strip(),
             channel=parse_channel(args.channel),
-            announcement=announcement,
-            version=version,
+            caption=caption,
             items=items,
         )
     )
