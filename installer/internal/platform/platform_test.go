@@ -318,16 +318,27 @@ func TestAlpineAndContainer(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	marker := filepath.Join(dir, ".dockerenv")
-	if platform.InContainer([]string{marker}, []byte("PATH=/bin\x00HOME=/root\x00")) {
-		t.Error("not a container")
+	dockerMarker := filepath.Join(dir, ".dockerenv")
+	podmanMarker := filepath.Join(dir, ".containerenv")
+	markers := []string{dockerMarker, podmanMarker}
+	if k := platform.ContainerKind(markers, []byte("PATH=/bin\x00HOME=/root\x00")); k != "" {
+		t.Errorf("not a container: %q", k)
 	}
-	if !platform.InContainer([]string{marker}, []byte("PATH=/bin\x00container=lxc\x00")) {
-		t.Error("container= in PID 1's environment")
+	for _, env := range []string{"PATH=/bin\x00container=lxc\x00", "PATH=/bin\x00container=lxc-libvirt\x00"} {
+		if k := platform.ContainerKind(markers, []byte(env)); k != "lxc" {
+			t.Errorf("%q → %q, want lxc", env, k)
+		}
 	}
-	os.WriteFile(marker, nil, 0o644)
-	if !platform.InContainer([]string{marker}, nil) {
-		t.Error("marker file")
+	if k := platform.ContainerKind(markers, []byte("PATH=/bin\x00container=docker\x00")); k != "docker" {
+		t.Errorf("container=docker → %q", k)
+	}
+	os.WriteFile(podmanMarker, nil, 0o644)
+	if k := platform.ContainerKind(markers, nil); k != "podman" {
+		t.Errorf("podman marker → %q", k)
+	}
+	os.WriteFile(dockerMarker, nil, 0o644)
+	if k := platform.ContainerKind(markers, nil); k != "docker" {
+		t.Errorf("docker marker → %q", k)
 	}
 }
 

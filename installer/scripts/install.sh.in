@@ -5,7 +5,7 @@
 # choice is read from the terminal; without one it upgrades). curl ... | sudo bash -s -- upgrade|reconfigure|uninstall
 # chooses without asking; other arguments go to the upgrade (-- --force downgrades; uninstall takes --purge, --yes).
 # Supported: Debian 12+ / Ubuntu 22.04+ (systemd) and Alpine 3.19+ (OpenRC), x86_64 or aarch64, on a machine
-# of its own (Docker and LXC containers are refused). The package is picked by architecture and libc
+# of its own or an LXC container (Docker / Podman containers are refused; use the container image instead). The package is picked by architecture and libc
 # (Debian/Ubuntu: glibc, Alpine: musl). On Alpine run it with bash: apk add bash curl && curl -fsSL <address> | bash
 # It downloads the matching atom package (GitHub first, then the accelerators below when GitHub is
 # slow or not reachable), unpacks it into a private staging directory under /opt/atom and starts the installation wizard, whose address
@@ -105,9 +105,21 @@ case "${ID:-}" in
     ;;
   *) die "只支持 Debian、Ubuntu 和 Alpine（当前：${PRETTY_NAME:-未知}）" ;;
 esac
-# Docker / LXC: no nft tproxy, sysctl and service manager of its own to rely on.
-if [ -f /.dockerenv ] || [ -f /run/.containerenv ] || tr '\0' '\n' < /proc/1/environ 2>/dev/null | grep -q '^container='; then
-  die "不支持在 Docker / LXC 容器里运行，请用虚拟机或物理机"
+# Docker / Podman / other app containers: use the container image instead. LXC system containers are allowed.
+CONTAINER_KIND=""
+if [ -f /.dockerenv ]; then
+  CONTAINER_KIND=docker
+elif [ -f /run/.containerenv ]; then
+  CONTAINER_KIND=podman
+else
+  CONTAINER_ENV="$(tr '\0' '\n' < /proc/1/environ 2>/dev/null | sed -n 's/^container=//p' || true)"
+  CONTAINER_ENV="${CONTAINER_ENV%%$'\n'*}"
+  if [ -n "$CONTAINER_ENV" ] && [ "$CONTAINER_ENV" != lxc ] && [ "$CONTAINER_ENV" != lxc-libvirt ]; then
+    CONTAINER_KIND="$CONTAINER_ENV"
+  fi
+fi
+if [ -n "$CONTAINER_KIND" ]; then
+  die "不支持在 ${CONTAINER_KIND} 容器里用安装脚本运行，Docker / RouterOS 请改用容器镜像（jasonxtt/atom）"
 fi
 if [ -d /run/systemd/system ]; then
   INIT=systemd

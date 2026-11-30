@@ -27,9 +27,11 @@ atom 无法拦截浏览器的 DoH 和设备自己设置的 DNS：客户端的网
 
 一般是兜底分组或「默认代理」组里没有可用的节点。打开概览页看节点和节点组的状态；没有节点时，组里的流量会全部被拒绝，不会悄悄改走直连。
 
-### 可以装在 OpenWrt 或 Docker 里吗
+### 可以装在 OpenWrt、LXC 或 Docker 里吗
 
-不行。atom 需要一台完整的 Linux（Debian、Ubuntu 或 Alpine），用 systemd 或 OpenRC 管理服务，并且要能修改 nft 规则和策略路由。虚拟机可以，Docker、LXC 容器不行。
+- **OpenWrt**：不行。atom 需要 Debian、Ubuntu 或 Alpine，用 systemd 或 OpenRC 管理服务。
+- **LXC**：可以（包括 PVE 非特权 LXC），直接按 [安装和接入](install.md) 的 Linux 方式安装，支持单网卡旁路由和双网卡网关。
+- **Docker / RouterOS**：不能用 Linux 安装脚本，请使用专门的 [容器版](../container.md)（支持单网卡旁路由）。
 
 ### 第三方 Clash 面板里看到的节点名是一串 ID
 

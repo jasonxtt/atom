@@ -51,7 +51,7 @@ Each FakeIP answer carries the chosen group to the proxy core in an EDNS0 option
 
 ## Quick start
 
-A Debian 12+, Ubuntu 22.04+ or Alpine 3.19+ machine (x86_64 or aarch64, bare metal or VM), as root:
+A Debian 12+, Ubuntu 22.04+ or Alpine 3.19+ machine (x86_64 or aarch64, bare metal, VM, or LXC container including unprivileged Proxmox VE LXC), as root:
 
 ```bash
 curl -fsSL https://github.com/jasonxtt/atom/releases/latest/download/install.sh | sudo bash

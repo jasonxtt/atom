@@ -197,7 +197,14 @@ func (s *Server) container() bool { return s.ins.Paths.Container }
 // listed as the problems of the system, which the page shows and does not go on with.
 func (s *Server) system(fresh bool) (platform.SystemInfo, *platform.ContainerProbe) {
 	if !s.container() {
-		return platform.CheckSystem(), nil
+		info := platform.CheckSystem()
+		if platform.IsLXC() && os.Geteuid() == 0 {
+			s.mu.Lock()
+			probe := s.probe
+			s.mu.Unlock()
+			info.Problems = append(info.Problems, probe.GetLXC(fresh)...)
+		}
+		return info, nil
 	}
 	info := platform.SystemInfo{Arch: runtime.GOARCH, Problems: []string{}}
 	info.Hostname, _ = os.Hostname()

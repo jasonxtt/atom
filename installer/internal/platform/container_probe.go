@@ -35,6 +35,7 @@ type ProbeEnv struct {
 	CapEff func() (string, error)                                   // the CapEff line of /proc/self/status
 	Run    func(stdin, name string, args ...string) (string, error) // the output includes stderr
 	Nics   func() (total, withIPv4 int)
+	NftBin func() string // optional in tests; defaults to LookPathOr("nft", "/usr/sbin/nft")
 }
 
 func RealProbeEnv() ProbeEnv {
@@ -112,6 +113,11 @@ var probeStatements = []struct{ what, module, script string }{
 	{"fib", "nft_fib", ProbeNft("type filter hook prerouting priority mangle; policy accept;", "fib daddr type { local, broadcast, multicast } return")},
 }
 
+var probeGatewayStatement = struct{ what, module, script string }{
+	"masquerade", "nft_masq",
+	fmt.Sprintf("table ip %[1]s\ndelete table ip %[1]s\ntable ip %[1]s {\n\tchain p {\n\t\ttype nat hook postrouting priority srcnat; policy accept;\n\t\tiifname %[2]q oifname %[2]q masquerade\n\t}\n}\n", probeTable+"_nat", probeIface),
+}
+
 // firstLine is the first line of an error output, without the "Error: " the tools put in front.
 func FirstLine(out string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
@@ -122,24 +128,50 @@ func FirstLine(out string) string {
 	return line
 }
 
-func (e ProbeEnv) probeNftTable() (reasons []string) {
-	nft := LookPathOr("nft", "/usr/sbin/nft")
-	if _, err := os.Stat(nft); err != nil {
-		return []string{"没有 nft 命令"}
+func (e ProbeEnv) probeNftTable() []string {
+	return e.ProbeNftStatements(false, true)
+}
+
+func (e ProbeEnv) ProbeNftStatements(gateway, requireBin bool) (reasons []string) {
+	nft := ""
+	if e.NftBin != nil {
+		nft = e.NftBin()
+	} else {
+		nft = LookPathOr("nft", "/usr/sbin/nft")
 	}
-	for _, st := range probeStatements {
+	if nft == "" {
+		if requireBin {
+			return []string{"没有 nft 命令"}
+		}
+		return nil
+	}
+	if _, err := os.Stat(nft); err != nil {
+		if requireBin {
+			return []string{"没有 nft 命令"}
+		}
+		return nil
+	}
+	stmts := probeStatements
+	if gateway {
+		stmts = append(append([]struct{ what, module, script string }{}, stmts...), probeGatewayStatement)
+	}
+	for _, st := range stmts {
 		// -c: the kernel checks the batch and drops it (nothing is loaded, nothing to delete again)
 		out, err := e.Run(st.script, nft, "-c", "-f", "-")
 		if err == nil {
 			continue
 		}
+		var reason string
 		switch {
 		case strings.Contains(out, "not permitted"):
-			reasons = append(reasons, "缺少 NET_ADMIN")
+			reason = "缺少 NET_ADMIN"
 		case strings.Contains(out, "not supported") || strings.Contains(out, "No such file") || strings.Contains(out, "Operation not supported"):
-			reasons = append(reasons, "内核缺少 "+st.module)
+			reason = "内核缺少 " + st.module
 		default:
-			reasons = append(reasons, fmt.Sprintf("nft %s 加载失败：%s", st.what, FirstLine(out)))
+			reason = fmt.Sprintf("nft %s 加载失败：%s", st.what, FirstLine(out))
+		}
+		if !slices.Contains(reasons, reason) {
+			reasons = append(reasons, reason)
 		}
 	}
 	return reasons
@@ -210,12 +242,33 @@ func (e ProbeEnv) probe() ContainerProbe {
 	return p
 }
 
+// probeLXC checks the network capabilities needed in an LXC container: NET_ADMIN, ip rule, and nft statements
+// (when nft is already installed; otherwise StepDeps installs nftables and StepNetwork checks it).
+func (e ProbeEnv) probeLXC() []string {
+	capEff, err := e.CapEff()
+	if err != nil {
+		return []string{"读不到进程的权限：" + err.Error()}
+	}
+	if !HasCap(capEff, capNetAdmin) {
+		return []string{"缺少 NET_ADMIN"}
+	}
+	var out []string
+	for _, r := range append(e.ProbeNftStatements(false, false), e.probeIPRule()) {
+		if r != "" && !slices.Contains(out, r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // ProbeCache keeps the last answer for a few seconds: the page asks for the state often.
 type ProbeCache struct {
-	mu   sync.Mutex
-	Env  ProbeEnv
-	at   time.Time
-	last ContainerProbe
+	mu      sync.Mutex
+	Env     ProbeEnv
+	at      time.Time
+	last    ContainerProbe
+	lxcAt   time.Time
+	lxcLast []string
 }
 
 const probeTTL = 5 * time.Second
@@ -230,4 +283,14 @@ func (c *ProbeCache) Get(fresh bool) ContainerProbe {
 		c.at = time.Now()
 	}
 	return c.last
+}
+
+func (c *ProbeCache) GetLXC(fresh bool) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lxcAt.IsZero() || fresh || time.Since(c.lxcAt) > probeTTL {
+		c.lxcLast = c.Env.probeLXC()
+		c.lxcAt = time.Now()
+	}
+	return append([]string(nil), c.lxcLast...)
 }

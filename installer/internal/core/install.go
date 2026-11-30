@@ -440,6 +440,11 @@ func (ins *Installer) WriteNetworkFiles(st *platform.InstallState, log platform.
 			continue
 		}
 		if err := platform.RunCmd(log, 30*time.Second, st.NftBin, "-c", "-f", p.Etc(f)); err != nil {
+			env := platform.RealProbeEnv()
+			env.NftBin = func() string { return st.NftBin }
+			if reasons := env.ProbeNftStatements(st.Topology == "gateway", false); len(reasons) > 0 {
+				return fmt.Errorf("nft 规则检查没通过（%s）: %w", strings.Join(reasons, "；"), err)
+			}
 			return fmt.Errorf("nft 规则检查没通过: %w", err)
 		}
 	}
@@ -538,10 +543,26 @@ func (ins *Installer) CheckRouteTable(cfg Config) error {
 	return nil
 }
 
+// checkSysctlWritable checks /proc/sys writeability only for topologies/options that actually write sysctls,
+// so single-NIC bypass without reply_via still works even if /proc/sys is read-only.
+func checkSysctlWritable(paths ...string) error {
+	for _, f := range paths {
+		fd, err := os.OpenFile(f, os.O_WRONLY, 0)
+		if err != nil {
+			return fmt.Errorf("无法写入 %s（容器内 /proc/sys 可能为只读或权限受限）：%w", f, err)
+		}
+		fd.Close()
+	}
+	return nil
+}
+
 func (ins *Installer) StepNetwork(cfg Config, j *Job) error {
 	st := &platform.InstallState{Version: ins.Version, InstalledAt: time.Now(), UpdatedAt: time.Now(), Topology: cfg.Topology, LAN: cfg.LAN, WAN: cfg.WAN,
 		PanelPort: cfg.PanelPort, NftBin: platform.LookPathOr("nft", "/usr/sbin/nft"), SysctlBin: platform.LookPathOr("sysctl", "/usr/sbin/sysctl")}
 	if cfg.Topology == "gateway" {
+		if err := checkSysctlWritable("/proc/sys/net/ipv4/ip_forward"); err != nil {
+			return err
+		}
 		routes, errs := ClientRoutes(cfg.LAN, cfg.LANGateway, cfg.ClientNets, cfg.FakeIPRange, platform.ListInterfaces())
 		if len(errs) > 0 {
 			return fmt.Errorf("客户端网段: %s", errs[0].Msg)
@@ -549,6 +570,12 @@ func (ins *Installer) StepNetwork(cfg Config, j *Job) error {
 		st.ClientRoutes = routes
 	}
 	if cfg.Topology == "bypass" && cfg.ReplyVia {
+		if len(cfg.LAN) == 0 {
+			return fmt.Errorf("没有选择 LAN 网卡")
+		}
+		if err := checkSysctlWritable("/proc/sys/net/ipv4/conf/all/accept_redirects", "/proc/sys/net/ipv4/conf/"+cfg.LAN[0]+"/accept_redirects"); err != nil {
+			return err
+		}
 		st.ReplyVia = strings.TrimSpace(cfg.Router)
 	}
 	if old, err := platform.LoadState(ins.Paths); err == nil { // a reconfigure keeps what the first installation recorded

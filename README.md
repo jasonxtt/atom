@@ -49,7 +49,7 @@ atomdns 每次返回 FakeIP 时，都会通过 EDNS0 选项把这个域名该走
 
 ## 快速开始
 
-需要一台 Debian 12+、Ubuntu 22.04+ 或 Alpine 3.19+ 的机器（x86_64 或 aarch64，物理机或虚拟机），用 root 运行：
+需要一台 Debian 12+、Ubuntu 22.04+ 或 Alpine 3.19+ 的机器（x86_64 或 aarch64，物理机、虚拟机或 LXC 容器，支持 PVE 非特权 LXC），用 root 运行：
 
 ```bash
 curl -fsSL https://github.com/jasonxtt/atom/releases/latest/download/install.sh | sudo bash

@@ -924,7 +924,7 @@ func TestReplyViaRouter(t *testing.T) {
 func TestRenderOpenRCServices(t *testing.T) {
 	p := platform.Paths{Root: "/opt/atom", OpenRC: true}
 	dns := RenderDNSInit(p, "/usr/sbin/nft", "/sbin/sysctl", false, "")
-	for _, want := range []string{"#!/sbin/openrc-run", "supervisor=supervise-daemon", "respawn_max=0", "command=/opt/atom/bin/atomdns",
+	for _, want := range []string{"#!/sbin/openrc-run", "supervisor=supervise-daemon", "respawn_max=0", `rc_ulimit="-n 1048576"`, "ulimit -Hn", "command=/opt/atom/bin/atomdns",
 		`command_args="start -d /opt/atom/data -c config_custom.yaml"`, "need net", "/var/log/atom/atom-dns.log", "start_pre()",
 		`/opt/atom/bin/atom-installer sync-nft --root "/opt/atom" --load-atom || return 1`, "/opt/atom/lib/policy-route.sh || return 1"} {
 		if !strings.Contains(dns, want) {
@@ -952,6 +952,25 @@ func TestRenderOpenRCServices(t *testing.T) {
 	}
 	if (platform.Paths{UnitDir: "/u"}).SingBoxUnit() != "/u/atom-sing-box.service" {
 		t.Error("systemd unit name")
+	}
+}
+
+func TestCheckSysctlWritable(t *testing.T) {
+	dir := t.TempDir()
+	writable := filepath.Join(dir, "sysctl_ok")
+	os.WriteFile(writable, []byte("0\n"), 0o644)
+	if err := checkSysctlWritable(writable); err != nil {
+		t.Errorf("writable sysctl failed: %v", err)
+	}
+	if err := checkSysctlWritable(filepath.Join(dir, "missing")); err == nil {
+		t.Error("missing sysctl must fail")
+	}
+	readonly := filepath.Join(dir, "sysctl_ro")
+	os.WriteFile(readonly, []byte("0\n"), 0o444)
+	if os.Geteuid() != 0 {
+		if err := checkSysctlWritable(readonly); err == nil {
+			t.Error("read-only sysctl must fail")
+		}
 	}
 }
 

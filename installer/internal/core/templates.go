@@ -215,6 +215,15 @@ func SetPanelPort(yaml string, port int) (string, error) {
 	return panelPortRe.ReplaceAllString(yaml, "${1}0.0.0.0:"+strconv.Itoa(port)+"${2}"), nil
 }
 
+// openRCUlimit raises NOFILE to 1048576 when permitted, or falls back to the current hard limit
+// (e.g. 524288 in PVE unprivileged LXC) so OpenRC's `ulimit $rc_ulimit` does not fail service startup.
+const openRCUlimit = `if (ulimit -n 1048576) 2>/dev/null; then
+	rc_ulimit="-n 1048576"
+else
+	_nofile=$(ulimit -Hn 2>/dev/null)
+	case "$_nofile" in ''|*[!0-9]*) ;; *) rc_ulimit="-n $_nofile" ;; esac
+fi`
+
 // renderDNSInit is renderDNSUnit for OpenRC: supervise-daemon restarts atomdns when it exits (Restart=on-failure),
 // and what the unit does in ExecStartPre happens in start_pre.
 func RenderDNSInit(p platform.Paths, nftBin, sysctlBin string, gateway bool, replyDev string) string {
@@ -237,7 +246,7 @@ command_args="start -d %[3]s -c config_custom.yaml"
 export ATOM_MAINTENANCE_SOCKET=%[5]q
 respawn_delay=2
 respawn_max=0
-rc_ulimit="-n 1048576"
+%[6]s
 output_log=%[4]s/atom-dns.log
 error_log=%[4]s/atom-dns.log
 
@@ -250,7 +259,7 @@ depend() {
 start_pre() {
 	checkpath -d -m 0755 %[4]s
 %[1]s}
-`, pre.String(), p.Bin("atomdns"), p.Data(), platform.OpenRCLogDir, p.Run(platform.MaintenanceSocket))
+`, pre.String(), p.Bin("atomdns"), p.Data(), platform.OpenRCLogDir, p.Run(platform.MaintenanceSocket), openRCUlimit)
 }
 
 // renderSingBoxInit is renderSingBoxUnit for OpenRC: reload sends SIGHUP; without config.json it does not start.
@@ -272,7 +281,7 @@ command=%[1]s
 command_args="%[8]s %[2]s %[9]s %[2]s/%[7]s"
 respawn_delay=1
 respawn_max=0
-rc_ulimit="-n 1048576"
+%[10]s
 output_log=%[3]s/atom-%[6]s.log
 error_log=%[3]s/atom-%[6]s.log
 extra_started_commands="reload"
@@ -293,7 +302,7 @@ reload() {
 	supervise-daemon "$RC_SVCNAME" --signal HUP
 	eend $?
 }
-`, p.Bin(backend), dir, platform.OpenRCLogDir, p.Bin("atom-installer"), p.Root, backend, config, workArg, configArg)
+`, p.Bin(backend), dir, platform.OpenRCLogDir, p.Bin("atom-installer"), p.Root, backend, config, workArg, configArg, openRCUlimit)
 }
 
 // renderReloadScript is the reload command of atom_rules.yaml on OpenRC: reload sing-box when it runs, else

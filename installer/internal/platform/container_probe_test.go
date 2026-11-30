@@ -135,3 +135,55 @@ func TestProbeRulesCannotMatchPackets(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeLXC(t *testing.T) {
+	// Without NET_ADMIN: stops immediately without calling nft or ip
+	env, calls := fakeProbeEnv("0000000000000fff", nil, "", 1, 1)
+	if probs := env.probeLXC(); len(probs) != 1 || probs[0] != "缺少 NET_ADMIN" || len(*calls) != 0 {
+		t.Fatalf("without NET_ADMIN: %v calls=%v", probs, *calls)
+	}
+
+	// Clean LXC template without nft installed yet: only checks ip rule, does not complain about missing nft
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ip"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	env, calls = fakeProbeEnv("1fffffffff", nil, "", 1, 1)
+	env.NftBin = func() string { return "" }
+	if probs := env.probeLXC(); len(probs) != 0 {
+		t.Fatalf("without nft binary: %v", probs)
+	}
+	if joined := strings.Join(*calls, "\n"); strings.Contains(joined, "nft") || !strings.Contains(joined, "rule del") {
+		t.Errorf("unexpected calls: %s", joined)
+	}
+
+	// With nft installed: probes redirect/tproxy/fib and reports missing host kernel module
+	stubProbeCommands(t)
+	env, _ = fakeProbeEnv("1fffffffff", map[string]string{"tproxy ip to": "Error: Could not process rule: Operation not supported"}, "", 1, 1)
+	if probs := env.probeLXC(); len(probs) != 1 || probs[0] != "内核缺少 nft_tproxy" {
+		t.Fatalf("missing tproxy: %v", probs)
+	}
+
+	// Gateway statement check reports missing nft_masq
+	env, _ = fakeProbeEnv("1fffffffff", map[string]string{"masquerade": "Error: Could not process rule: No such file or directory"}, "", 1, 1)
+	if probs := env.ProbeNftStatements(true, true); len(probs) != 1 || probs[0] != "内核缺少 nft_masq" {
+		t.Fatalf("missing masquerade: %v", probs)
+	}
+
+	// Cache avoids re-probing within probeTTL unless fresh=true
+	n := 0
+	env, _ = fakeProbeEnv("1fffffffff", nil, "", 1, 1)
+	orig := env.CapEff
+	env.CapEff = func() (string, error) { n++; return orig() }
+	c := &ProbeCache{Env: env}
+	c.GetLXC(false)
+	c.GetLXC(false)
+	if n != 1 {
+		t.Errorf("probed %d times", n)
+	}
+	c.GetLXC(true)
+	if n != 2 {
+		t.Errorf("fresh probe not run: %d", n)
+	}
+}

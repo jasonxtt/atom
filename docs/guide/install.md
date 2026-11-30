@@ -6,11 +6,17 @@
 |---|---|
 | 系统 | Debian 12+、Ubuntu 22.04+（systemd），或 Alpine 3.19+（OpenRC） |
 | 架构 | x86_64 或 aarch64 |
-| 形态 | 物理机或虚拟机。不支持 Docker、LXC 容器 |
+| 形态 | 物理机、虚拟机或 LXC 容器（支持 PVE 非特权 LXC，单/双网卡均可用）。Docker / RouterOS 请使用 [容器版](../container.md) |
 | 网卡 | 单网卡旁路由要一张网卡，双网卡网关要两张（LAN 和 WAN） |
 | 权限 | root |
 
 53 端口不能被别的程序占用。向导会列出占用 53 端口的程序（比如 systemd-resolved），可以一键停用。
+
+> **PVE 非特权 LXC 注意事项**：
+> - 保持 PVE 默认的 `nesting=1`，无需特权模式，也无需透传 `/dev/net/tun`；
+> - 建议关闭该 CT 网卡的 PVE 防火墙（Firewall），避免拦截转发或非对称流量；
+> - 宿主机内核需要提供 `nft_redir`、`nft_tproxy`、`nft_fib`（双网卡网关还需 `nft_masq`），PVE 默认内核已包含，安装过程会自动检查；
+> - PVE 重启容器时默认会按 CT 配置重写 `/etc/resolv.conf`，如需保留容器内手动修改的 `/etc/resolv.conf`（例如停用 53 端口占用后），可创建 `/etc/.pve-ignore.resolv.conf`。
 
 ## 运行安装命令
 

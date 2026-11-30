@@ -62,19 +62,31 @@ func CheckOS(rel map[string]string) string {
 	return ""
 }
 
-// inContainer: one of the marker files exists, or PID 1 has a container= variable (LXC and others).
-func InContainer(markers []string, pid1Environ []byte) bool {
+// ContainerKind identifies the container runtime from marker files and PID 1's environment:
+// "" on a VM or physical machine, "lxc" in LXC, or another non-empty name (docker, podman, ...).
+func ContainerKind(markers []string, pid1Environ []byte) string {
 	for _, f := range markers {
 		if _, err := os.Stat(f); err == nil {
-			return true
+			if strings.Contains(f, "containerenv") {
+				return "podman"
+			}
+			return "docker"
 		}
 	}
 	for _, kv := range strings.Split(string(pid1Environ), "\x00") {
-		if strings.HasPrefix(kv, "container=") {
-			return true
+		if v, ok := strings.CutPrefix(kv, "container="); ok && v != "" {
+			if v == "lxc-libvirt" {
+				return "lxc"
+			}
+			return v
 		}
 	}
-	return false
+	return ""
+}
+
+func IsLXC() bool {
+	environ, _ := os.ReadFile("/proc/1/environ")
+	return ContainerKind([]string{"/.dockerenv", "/run/.containerenv"}, environ) == "lxc"
 }
 
 func CheckArch(goarch string) string {
@@ -100,8 +112,10 @@ func CheckSystem() SystemInfo {
 		info.Problems = append(info.Problems, "需要 systemd 或 OpenRC")
 	}
 	environ, _ := os.ReadFile("/proc/1/environ")
-	if InContainer([]string{"/.dockerenv", "/run/.containerenv"}, environ) {
-		info.Problems = append(info.Problems, "不支持在 Docker / LXC 容器里运行")
+	switch kind := ContainerKind([]string{"/.dockerenv", "/run/.containerenv"}, environ); kind {
+	case "", "lxc":
+	default:
+		info.Problems = append(info.Problems, fmt.Sprintf("不支持在 %s 容器里用安装脚本运行，Docker / RouterOS 请改用容器镜像", kind))
 	}
 	if os.Geteuid() != 0 {
 		info.Problems = append(info.Problems, "需要 root 权限")
