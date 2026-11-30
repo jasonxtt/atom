@@ -108,14 +108,14 @@ installer/scripts/build-package.sh --version 0.2.0 --atomdns-dir DIR \
 
 ### 同步发布到 Telegram 频道
 
-由于官方 Bot HTTP API 单文件上传限制为 50 MB，而 Linux 安装包约 58–65 MB，仓库提供了基于 MTProto（Telethon + Bot Token，支持最大 2 GB）的自动发布工作流 `.github/workflows/publish-telegram.yml` 和脚本 `installer/scripts/publish-telegram.py`（仅发布 4 个 Linux 主机包）：
+由于官方 Bot HTTP API 单文件上传限制为 50 MB，而 Linux 安装包约 58–65 MB、容器包约 255 MB，仓库提供了基于 MTProto（Telethon + Bot Token，支持最大 2 GB）的自动发布工作流 `.github/workflows/publish-telegram.yml` 和脚本 `installer/scripts/publish-telegram.py`（同步发布 4 个 Linux 主机包 + 2 个 RouterOS 容器离线包）：
 
-- **自动发布**：在 GitHub 仓库 Secrets 配置 `TG_API_ID`、`TG_API_HASH`（来自 my.telegram.org）、`TG_BOT_TOKEN`（`@BotFather`，需将 Bot 设为频道管理员并授予发消息权限）与 `TG_CHANNEL`（频道 `@用户名` 或 `-100...` ID）。正式 Release 发布后自动推送，也可在 Actions 中手动触发（支持 `dry_run` 演练）。
+- **自动联动发布**：在 GitHub 仓库 Secrets 配置 `TG_API_ID`、`TG_API_HASH`（来自 my.telegram.org）、`TG_BOT_TOKEN`（`@BotFather`，需将 Bot 设为频道管理员并授予发消息权限）与 `TG_CHANNEL`（频道 `@用户名` 或 `-100...` ID）。正式 Release 发布后运行 `.github/workflows/docker.yml`（默认 `publish_telegram=true`），会在上传容器 `.tar` 到 Release 后自动联动推送 6 个安装包到频道；也可在 Actions 中单独手动触发 `publish-telegram.yml`（支持 `dry_run` 演练）。
 - **本地手动发布**：
   ```bash
   pip install telethon cryptg
   TG_API_ID=... TG_API_HASH=... TG_BOT_TOKEN=... TG_CHANNEL=@your_channel \
-    python3 installer/scripts/publish-telegram.py --dist /path/to/dist --version 0.4.4
+    python3 installer/scripts/publish-telegram.py --dist /path/to/dist --version 0.4.5
   ```
 
 开发包可省略签名参数，保留 Shell 安装和面板网络设置功能。

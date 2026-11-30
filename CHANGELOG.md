@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.5（2026-11-30，atomdns v0.7.0）
+
+- **新增 LXC 容器支持（含 PVE 非特权 LXC）**：支持在 Debian / Ubuntu / Alpine LXC 容器中使用 Linux 安装脚本，单网卡旁路由与双网卡网关均可用；安装阶段自动探测 `NET_ADMIN`、nftables 内核模块与策略路由，OpenRC 自动适配 LXC 文件描述符硬上限。
+- **内部重构**：`atom-core` 控制面代码优化（模块化拆分、HTTP/1.1 统一迁至 `hyper`、代理内核抽象解耦）；`atom-installer` 拆分为 `internal/` 模块，向导页面更换新版 Atom 品牌标识。
+- **同步提供 RouterOS 容器离线包（`.tar`）**：Telegram 发布频道起与 4 个 Linux 主机包同步推送 `container-amd64.tar` / `container-arm64.tar`（数据卷挂载 `/opt/atom/data`），并由 Docker 发布工作流自动联动触发。
+
 ## v0.4.4（2026-11-28，atomdns v0.7.0）
 
 ### 新增功能

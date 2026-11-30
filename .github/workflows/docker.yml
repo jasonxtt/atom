@@ -2,24 +2,29 @@ name: Docker
 
 # Builds the container image from the packages of an existing Release (docs/container.md section 4).
 # Nothing is compiled: the programs in the image are the ones in the glibc packages of that Release.
+# Container tars are uploaded to the Release first; Docker Hub push is best-effort so a private
+# registry failure never blocks the Release tars or Telegram channel publishing.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, for example v0.3.0
+        description: Release tag, for example v0.4.5
         required: true
         type: string
+      publish_telegram:
+        description: Publish Linux and container packages to Telegram channel after uploading container tars
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
-  packages: write
 
 env:
   # no provenance attestation: it nests the image under a second index in the saved tar, which RouterOS
   # cannot import ("no config found in manifest")
   BUILDX_NO_DEFAULT_ATTESTATIONS: 1
   DOCKERHUB_IMAGE: jasonxtt/atom
-  GHCR_IMAGE: ghcr.io/jasonxtt/atom
 
 jobs:
   docker:
@@ -32,12 +37,14 @@ jobs:
         shell: bash
         env:
           TAG: ${{ inputs.tag }}
+          HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
         run: |
           if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "tag must look like v0.3.0" >&2
+            echo "tag must look like v0.4.5" >&2
             exit 1
           fi
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "has_dockerhub=$HAS_DOCKERHUB" >> "$GITHUB_OUTPUT"
 
       - name: Download and verify the packages
         env:
@@ -72,51 +79,14 @@ jobs:
         with:
           driver: docker
 
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          registry: docker.io
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Log in to ghcr
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # one image per architecture, from the same Dockerfile and script as a local build; the tar is the pushed image
-      - name: Build and push the images
+      # one image per architecture, from the same Dockerfile and script as a local build
+      - name: Build container images and save tars
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           for arch in amd64 arm64; do
             installer/scripts/build-image.sh --version "$VERSION" --package pkg --arch "$arch" \
               --tag "$DOCKERHUB_IMAGE:$VERSION-$arch" --out out
-            docker tag "$DOCKERHUB_IMAGE:$VERSION-$arch" "$GHCR_IMAGE:$VERSION-$arch"
-            docker push "$DOCKERHUB_IMAGE:$VERSION-$arch"
-            docker push "$GHCR_IMAGE:$VERSION-$arch"
-          done
-
-      - name: Publish the multi-architecture tags
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-          VERSION: ${{ steps.meta.outputs.version }}
-        run: |
-          # latest follows the latest Release, so re-running an old tag does not move it back
-          tags=("$VERSION" "v$VERSION")
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG" ]; then
-            tags+=(latest)
-          fi
-          for image in "$DOCKERHUB_IMAGE" "$GHCR_IMAGE"; do
-            args=()
-            for t in "${tags[@]}"; do
-              args+=(--tag "$image:$t")
-            done
-            docker buildx imagetools create "${args[@]}" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
-            docker buildx imagetools inspect "$image:$VERSION"
           done
 
       - name: Upload the tars to the Release
@@ -133,7 +103,43 @@ jobs:
             "atom-$VERSION-container-amd64.tar" "atom-$VERSION-container-amd64.tar.sha256" \
             "atom-$VERSION-container-arm64.tar" "atom-$VERSION-container-arm64.tar.sha256"
 
-      - name: Update the Docker Hub description
+      - name: Log in to Docker Hub (best-effort)
+        id: dockerhub_login
+        if: steps.meta.outputs.has_dockerhub == 'true'
+        continue-on-error: true
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push images and multi-arch tags to Docker Hub (best-effort)
+        id: dockerhub_push
+        if: steps.dockerhub_login.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          for arch in amd64 arm64; do
+            docker push "$DOCKERHUB_IMAGE:$VERSION-$arch"
+          done
+          # latest follows the latest Release, so re-running an old tag does not move it back
+          tags=("$VERSION" "v$VERSION")
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG" ]; then
+            tags+=(latest)
+          fi
+          args=()
+          for t in "${tags[@]}"; do
+            args+=(--tag "$DOCKERHUB_IMAGE:$t")
+          done
+          docker buildx imagetools create "${args[@]}" "$DOCKERHUB_IMAGE:$VERSION-amd64" "$DOCKERHUB_IMAGE:$VERSION-arm64"
+          docker buildx imagetools inspect "$DOCKERHUB_IMAGE:$VERSION"
+
+      - name: Update the Docker Hub description (best-effort)
+        if: steps.dockerhub_push.outcome == 'success'
+        continue-on-error: true
         uses: peter-evans/dockerhub-description@v5
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -141,3 +147,11 @@ jobs:
           repository: jasonxtt/atom
           short-description: Transparent gateway of atom (DNS and sing-box or mihomo) as a container
           readme-filepath: installer/container/DOCKERHUB.md
+
+  publish-telegram:
+    needs: docker
+    if: inputs.publish_telegram && inputs.tag != 'v0.4.4'
+    uses: ./.github/workflows/publish-telegram.yml
+    with:
+      tag: ${{ inputs.tag }}
+    secrets: inherit

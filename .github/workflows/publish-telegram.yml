@@ -1,7 +1,9 @@
 name: Publish to Telegram
 
-# Publishes the 4 Linux packages of a GitHub Release to the Atom Telegram channel using
-# MTProto (Telethon + Bot Token), which supports files > 50 MB (up to 2 GB).
+# Publishes the 4 Linux packages and 2 RouterOS/Docker container tars of a GitHub Release
+# to the Atom Telegram channel using MTProto (Telethon + Bot Token, up to 2 GB per file).
+# Normally invoked by docker.yml after container tars are uploaded to the Release;
+# can also be run manually via workflow_dispatch (including dry_run).
 #
 # Required repository secrets:
 #   TG_API_ID     Telegram API ID (https://my.telegram.org)
@@ -9,12 +11,21 @@ name: Publish to Telegram
 #   TG_BOT_TOKEN  Bot token from @BotFather (bot must be channel admin with post permission)
 #   TG_CHANNEL    Channel @username or numeric ID (-100...)
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, for example v0.4.5
+        required: true
+        type: string
+      dry_run:
+        description: Verify packages and render messages without posting to Telegram
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, for example v0.4.4
+        description: Release tag, for example v0.4.5
         required: true
         type: string
       dry_run:
@@ -27,14 +38,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-telegram-${{ github.event.release.tag_name || inputs.tag }}
+  group: publish-telegram-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
   publish:
-    name: Publish Linux packages to Telegram
-    # v0.4.4 was posted to the Telegram channel manually; auto-publish starts from later releases.
-    if: github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && github.event.release.tag_name != 'v0.4.4')
+    name: Publish Linux & container packages to Telegram
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -43,8 +52,8 @@ jobs:
         id: meta
         shell: bash
         env:
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-          DRY_RUN: ${{ inputs.dry_run || false }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
           HAS_API_ID: ${{ secrets.TG_API_ID != '' }}
           HAS_API_HASH: ${{ secrets.TG_API_HASH != '' }}
           HAS_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN != '' }}
@@ -52,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "tag must look like v0.4.4, got: $TAG" >&2
+            echo "tag must look like v0.4.5, got: $TAG" >&2
             exit 1
           fi
           if [ "$DRY_RUN" != "true" ]; then
@@ -64,7 +73,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Download and verify Linux packages
+      - name: Download and verify Linux & container packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
@@ -77,13 +86,20 @@ jobs:
             --pattern "atom-$VERSION-linux-amd64.tar.gz" \
             --pattern "atom-$VERSION-linux-arm64.tar.gz" \
             --pattern "atom-$VERSION-linux-amd64-musl.tar.gz" \
-            --pattern "atom-$VERSION-linux-arm64-musl.tar.gz"
+            --pattern "atom-$VERSION-linux-arm64-musl.tar.gz" \
+            --pattern "atom-$VERSION-container-amd64.tar" \
+            --pattern "atom-$VERSION-container-amd64.tar.sha256" \
+            --pattern "atom-$VERSION-container-arm64.tar" \
+            --pattern "atom-$VERSION-container-arm64.tar.sha256"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
           (
             cd dist
             grep -E " atom-$VERSION-linux-(amd64|arm64|amd64-musl|arm64-musl)\.tar\.gz$" SHA256SUMS > SHA256SUMS.linux
             test "$(wc -l < SHA256SUMS.linux)" = 4
             sha256sum -c SHA256SUMS.linux
+            for arch in amd64 arm64; do
+              sha256sum -c "atom-$VERSION-container-$arch.tar.sha256"
+            done
           )
 
       - uses: actions/setup-python@v5
@@ -96,7 +112,7 @@ jobs:
       - name: Post release to Telegram channel
         env:
           VERSION: ${{ steps.meta.outputs.version }}
-          DRY_RUN: ${{ inputs.dry_run || false }}
+          DRY_RUN: ${{ inputs.dry_run }}
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}

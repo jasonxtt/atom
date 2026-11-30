@@ -26,5 +26,5 @@ Mac 的硬盘空间小，本项目的编译产物、缓存和临时测试文件�
 ## Telegram 发布频道（2026-11-29，用户定）
 
 - 频道为 **Atom发布频道**，GitHub Actions 仓库 Secret（`TG_API_ID`、`TG_API_HASH`、`TG_BOT_TOKEN`、`TG_CHANNEL`）已配置完成并通过只读权限校验（Bot：`@jasonxtt_atom_bot`）。
-- `v0.4.4` 已由用户手动发到频道，`.github/workflows/publish-telegram.yml` 已跳过 `v0.4.4` 的自动触发（避免在 GitHub 发布 `v0.4.4` 草稿时重复推送）。
-- 从下一个正式版本（`v0.4.5` 及以后）起，GitHub 正式 Release 发布后自动推送 4 个 Linux 主机包到 **Atom发布频道**。
+- `v0.4.4` 已由用户手动发到频道，`.github/workflows/docker.yml` 联动调用 `.github/workflows/publish-telegram.yml` 时已跳过 `v0.4.4`。
+- 从 `v0.4.5` 起，运行 `.github/workflows/docker.yml` 上传容器包到 Release 后自动联动推送 **4 个 Linux 主机包 + 2 个 RouterOS 容器离线包（`.tar`）** 到 **Atom发布频道**（也可单独手动触发 `publish-telegram.yml`）。
