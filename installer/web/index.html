@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>atom 安装</title>
+<!-- Inlined from docs/assets/logo/favicon.svg -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='875 431 320 320'%3E%3Cstyle%3E.i{stroke:%231F2552}.n{fill:%231F2552}.g{stroke:%234CB8D8}@media (prefers-color-scheme:dark){.i{stroke:%23E9EDF8}.n{fill:%23E9EDF8}.g{stroke:%2372D6F0}}%3C/style%3E%3Cellipse class='i' cx='1035' cy='591' rx='168' ry='72' transform='rotate(-45 1035 591)' fill='none' stroke-width='40'/%3E%3Cellipse class='g' cx='1035' cy='591' rx='168' ry='72' transform='rotate(45 1035 591)' fill='none' stroke-width='40'/%3E%3Ccircle class='n' cx='1035' cy='591' r='40'/%3E%3C/svg%3E">
 <style>
 /* Same palette, radii and type as the atom panel (atomdns/webui/src/style.css). */
 :root{
@@ -43,8 +45,11 @@ button,input,select,textarea{font:inherit;color:inherit}
 /* left rail */
 .rail{background:var(--fill);padding:28px 22px;display:flex;flex-direction:column;gap:28px}
 .brand{display:flex;align-items:center;gap:12px}
-.logo{width:36px;height:36px;border-radius:50%;background:var(--text);color:var(--card);display:grid;place-items:center;flex:none}
-.logo svg{width:20px;height:20px}
+.logo{--logo-ink:#1f2552;--logo-g1:#4cb8d8;--logo-g2:#3557a8;width:36px;height:36px;display:grid;place-items:center;flex:none}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .logo{--logo-ink:#e9edf8;--logo-g1:#72d6f0;--logo-g2:#6f92e6}}
+:root[data-theme="dark"] .logo{--logo-ink:#e9edf8;--logo-g1:#72d6f0;--logo-g2:#6f92e6}
+.logo svg{width:100%;height:100%;display:block}
+.logo .li{stroke:var(--logo-ink)}.logo .lf{fill:var(--logo-ink)}.logo .lg1{stop-color:var(--logo-g1)}.logo .lg2{stop-color:var(--logo-g2)}
 .brand .n{font-size:17px;line-height:1.2}
 .brand .v{font-size:12px;color:var(--muted)}
 .steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
@@ -246,8 +251,9 @@ async function api(method, path, body) {
   return data;
 }
 
+// Inlined from docs/assets/logo/atom-mark.svg (prefix p keeps gradient/mask IDs unique across rail and mbar).
+const atomLogo = p => `<svg viewBox="875 431 320 320" aria-hidden="true"><defs><linearGradient id="g-${p}" gradientUnits="userSpaceOnUse" x1="917.4" y1="473.4" x2="1152.6" y2="708.6"><stop offset="0" class="lg1"/><stop offset="1" class="lg2"/></linearGradient><mask id="mi-${p}" maskUnits="userSpaceOnUse" x="0" y="0" width="4000" height="4000"><rect width="4000" height="4000" fill="#fff"/><path d="M1104.1 565.5 L1106.7 568.7 L1109.4 571.8 L1112.0 575.0 L1114.5 578.2 L1117.0 581.4 L1119.4 584.6 L1121.8 587.8 L1124.1 591.0 L1126.4 594.2 L1128.6 597.4 L1130.8 600.6 L1132.9 603.8 L1134.9 607.0 L1136.9 610.2 L1138.8 613.3 L1140.7 616.5" fill="none" stroke="#000" stroke-width="40"/><path d="M965.9 616.5 L963.3 613.3 L960.6 610.2 L958.0 607.0 L955.5 603.8 L953.0 600.6 L950.6 597.4 L948.2 594.2 L945.9 591.0 L943.6 587.8 L941.4 584.6 L939.2 581.4 L937.1 578.2 L935.1 575.0 L933.1 571.8 L931.2 568.7 L929.3 565.5" fill="none" stroke="#000" stroke-width="40"/></mask><mask id="mg-${p}" maskUnits="userSpaceOnUse" x="0" y="0" width="4000" height="4000"><rect width="4000" height="4000" fill="#fff"/><path d="M1060.5 660.1 L1057.3 662.7 L1054.2 665.4 L1051.0 668.0 L1047.8 670.5 L1044.6 673.0 L1041.4 675.4 L1038.2 677.8 L1035.0 680.1 L1031.8 682.4 L1028.6 684.6 L1025.4 686.8 L1022.2 688.9 L1019.0 690.9 L1015.8 692.9 L1012.7 694.8 L1009.5 696.7" fill="none" stroke="#000" stroke-width="40"/><path d="M1009.5 521.9 L1012.7 519.3 L1015.8 516.6 L1019.0 514.0 L1022.2 511.5 L1025.4 509.0 L1028.6 506.6 L1031.8 504.2 L1035.0 501.9 L1038.2 499.6 L1041.4 497.4 L1044.6 495.2 L1047.8 493.1 L1051.0 491.1 L1054.2 489.1 L1057.3 487.2 L1060.5 485.3" fill="none" stroke="#000" stroke-width="40"/></mask></defs><g mask="url(#mi-${p})"><ellipse cx="1035" cy="591" rx="168" ry="68" transform="rotate(-45 1035 591)" fill="none" class="li" stroke-width="26"/></g><g mask="url(#mg-${p})"><ellipse cx="1035" cy="591" rx="168" ry="68" transform="rotate(45 1035 591)" fill="none" stroke="url(#g-${p})" stroke-width="26"/></g><circle cx="1035" cy="591" r="34" class="lf"/></svg>`;
 const I = {
-  logo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-60 12 12)"/></svg>',
   ok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   bad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></svg>',
   dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>',
@@ -576,13 +582,13 @@ function rail(list, cur) {
     const st = cur === 'all' || i < cur ? 'done' : i === cur ? 'on' : '';
     return `<li class="${st}"><span class="dot">${st === 'done' ? I.ok : i + 1}</span><span class="t">${esc(x.name)}</span></li>`;
   }).join('') : '';
-  return `<aside class="rail"><div class="brand"><span class="logo">${I.logo}</span><div><div class="n">atom</div><div class="v">安装向导 · ${esc(S.state.version)}</div></div></div>
+  return `<aside class="rail"><div class="brand"><span class="logo">${atomLogo('r')}</span><div><div class="n">atom</div><div class="v">安装向导 · ${esc(S.state.version)}</div></div></div>
     <ol class="steps">${items}</ol>
     <div class="foot">${S.state.system.hostname ? `<span>${esc(S.state.system.hostname)}</span>` : ''}<span>${esc(S.state.system.os || '')}</span></div></aside>`;
 }
 
 function mbar(pct) {
-  return `<div class="mbar"><div class="brand"><span class="logo">${I.logo}</span><div><div class="n">atom</div><div class="v">${esc(S.state.version)}</div></div></div><span class="sp"></span>${pct === null ? '' : `<div class="bar"><i style="width:${pct}%"></i></div>`}</div>`;
+  return `<div class="mbar"><div class="brand"><span class="logo">${atomLogo('m')}</span><div><div class="n">atom</div><div class="v">${esc(S.state.version)}</div></div></div><span class="sp"></span>${pct === null ? '' : `<div class="bar"><i style="width:${pct}%"></i></div>`}</div>`;
 }
 
 function render() {
