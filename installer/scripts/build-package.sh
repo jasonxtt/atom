@@ -131,7 +131,7 @@ for arch in amd64 arm64; do
   (cd "$INSTALLER" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$VERSION -X main.updatePublicKey=$UPDATE_PUBLIC_KEY" \
     -o "$STAGE/build/$arch/atom-installer" .)
   [ -n "$SINGBOX_BIN" ] || (cd "$SINGBOX_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
-    -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" \
+    -tags "$(cat "$HERE/sing-box-tags")" \
     -ldflags "-s -w -X github.com/sagernet/sing-box/constant.Version=$SINGBOX_VERSION $(cat release/LDFLAGS)" \
     -o "$STAGE/build/$arch/sing-box" ./cmd/sing-box)
   (cd "$MIHOMO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \

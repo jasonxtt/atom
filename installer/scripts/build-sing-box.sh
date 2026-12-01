@@ -11,7 +11,8 @@
 # --targets  any of amd64 arm64 amd64-musl arm64-musl (default: all four). glibc builds link against the Debian
 #            bullseye sysroot (glibc 2.31); musl builds use the OpenWrt sysroot and add the with_musl tag.
 # Output: DIR/sing-box-<package>  (one per target, named like the atom packages) and DIR/sing-box-commit, which
-#         build-package.sh --sing-box-bin reads. Tags and linker flags follow sing-box/.github/workflows/build.yml.
+#         build-package.sh --sing-box-bin reads. Linker flags follow sing-box/.github/workflows/build.yml; tags are
+#         only what atom uses (sing-box-tags next to this script) plus the naive outbound.
 set -euo pipefail
 
 SINGBOX_DIR="" OUT="" WORK="${HOME}/atom-build/naive" VERSION="" TARGETS="amd64 arm64 amd64-musl arm64-musl"
@@ -65,7 +66,7 @@ if [ ! -f "$WORK/.keyring-ok" ]; then
 fi
 
 rm -f "$OUT/sing-box-commit" "$OUT"/sing-box-{amd64,arm64,amd64-musl,arm64-musl}
-TAGS_GLIBC="$(cat "$SINGBOX_DIR/release/DEFAULT_BUILD_TAGS")"
+TAGS_GLIBC="$(cat "$(dirname "${BASH_SOURCE[0]}")/sing-box-tags"),with_naive_outbound"
 LDFLAGS_SHARED="$(cat "$SINGBOX_DIR/release/LDFLAGS")"
 for t in $TARGETS; do
   arch="${t%-musl}" libc=""
