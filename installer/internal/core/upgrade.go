@@ -43,6 +43,22 @@ func versionParts(v string) [3]int {
 	return out
 }
 
+// IsUpgradeTarget reports whether a candidate (version, variant) upgrades the installed (curVersion, curVariant).
+// Same-version upgrades are allowed only when moving from baseline ("") to "v3".
+func IsUpgradeTarget(candVersion, candVariant, curVersion, curVariant string) bool {
+	cmp := CompareVersions(candVersion, curVersion)
+	return cmp > 0 || (cmp == 0 && candVariant == "v3" && curVariant != "v3")
+}
+
+// InstalledVariant reads the architecture variant ("v3" or "") of the installed Atom package from share/manifest.json.
+func InstalledVariant(p platform.Paths) string {
+	var m platform.Manifest
+	if err := platform.ReadJSON(filepath.Join(p.Shipped(), "manifest.json"), &m); err != nil {
+		return ""
+	}
+	return m.Variant
+}
+
 func (ins *Installer) Upgrade(st *platform.InstallState, log platform.Logger) error {
 	p := ins.Paths
 	if _, err := platform.LoadChanges(p); err != nil {

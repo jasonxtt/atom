@@ -492,3 +492,62 @@ func TestMaintenanceRestartWhileTheResetWizardStarts(t *testing.T) {
 		t.Errorf("a process that may still run from the package keeps it (it removes it when it exits): %v", err)
 	}
 }
+
+func TestOverviewVariantAndSameVersionV3Upgrade(t *testing.T) {
+	oldArch := HostArch
+	oldV3 := HostAMD64V3
+	t.Cleanup(func() {
+		HostArch = oldArch
+		HostAMD64V3 = oldV3
+	})
+
+	p := platform.Paths{Root: filepath.Join(t.TempDir(), "atom")}
+	if err := platform.WriteJSON(p.State(), platform.InstallState{Version: "0.4.6", Complete: true, Topology: "bypass", PanelPort: 80}); err != nil {
+		t.Fatal(err)
+	}
+	if err := platform.WriteJSON(filepath.Join(p.Shipped(), "manifest.json"), platform.Manifest{Version: "0.4.6", Arch: "amd64", Libc: "glibc"}); err != nil {
+		t.Fatal(err)
+	}
+
+	m := New(p)
+	readOverview := func() map[string]any {
+		w := httptest.NewRecorder()
+		m.Handler(w, httptest.NewRequest("GET", "/", nil))
+		if w.Code != 200 {
+			t.Fatalf("overview status %d: %s", w.Code, w.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// Baseline install omits "variant".
+	if got := readOverview(); got["version"] != "0.4.6" || got["variant"] != nil {
+		t.Fatalf("baseline overview: %+v", got)
+	}
+
+	// Same-version upgrade rejected when CPU does not support v3.
+	HostArch = func() string { return "amd64" }
+	HostAMD64V3 = func() bool { return false }
+	w := httptest.NewRecorder()
+	m.Handler(w, httptest.NewRequest("POST", "/upgrade", strings.NewReader(`{"version":"0.4.6"}`)))
+	if w.Code != 409 {
+		t.Fatalf("same-version upgrade on v1 CPU: got %d, want 409", w.Code)
+	}
+
+	// v3 install reports variant="v3" and rejects same-version upgrade.
+	if err := platform.WriteJSON(filepath.Join(p.Shipped(), "manifest.json"), platform.Manifest{Version: "0.4.6", Arch: "amd64", Variant: "v3", Libc: "glibc"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readOverview(); got["version"] != "0.4.6" || got["variant"] != "v3" {
+		t.Fatalf("v3 overview: %+v", got)
+	}
+	HostAMD64V3 = func() bool { return true }
+	w = httptest.NewRecorder()
+	m.Handler(w, httptest.NewRequest("POST", "/upgrade", strings.NewReader(`{"version":"0.4.6"}`)))
+	if w.Code != 409 {
+		t.Fatalf("same-version upgrade already on v3: got %d, want 409", w.Code)
+	}
+}

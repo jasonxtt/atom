@@ -27,7 +27,7 @@ import re
 import sys
 from pathlib import Path
 
-LINUX_SUFFIXES = ("amd64", "arm64", "amd64-musl", "arm64-musl")
+LINUX_SUFFIXES = ("amd64", "amd64-v3", "arm64", "amd64-musl", "amd64-v3-musl", "arm64-musl")
 CONTAINER_ARCHES = ("amd64", "arm64")
 
 VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")

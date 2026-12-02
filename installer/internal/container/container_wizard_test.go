@@ -793,10 +793,12 @@ func TestOfflineUpgradeValidationChecks(t *testing.T) {
 	oldPub := release.UpdatePublicKey()
 	oldOS := maintenance.OSReleasePath
 	oldArch := maintenance.HostArch
+	oldV3 := maintenance.HostAMD64V3
 	t.Cleanup(func() {
 		release.SetUpdatePublicKey(oldPub)
 		maintenance.OSReleasePath = oldOS
 		maintenance.HostArch = oldArch
+		maintenance.HostAMD64V3 = oldV3
 	})
 	release.SetUpdatePublicKey(base64.RawStdEncoding.EncodeToString(pub))
 	osFile := filepath.Join(t.TempDir(), "os-release")
@@ -805,10 +807,14 @@ func TestOfflineUpgradeValidationChecks(t *testing.T) {
 	}
 	maintenance.OSReleasePath = osFile
 	maintenance.HostArch = func() string { return "amd64" }
+	maintenance.HostAMD64V3 = func() bool { return false }
 
-	buildPkgArchive := func(version, arch, libc string, tamper bool) []byte {
+	buildPkgArchive := func(version, arch, variant, libc string, tamper bool) []byte {
 		pkgDir := t.TempDir()
 		manifest := fmt.Sprintf(`{"version":%q,"arch":%q,"libc":%q}`, version, arch, libc)
+		if variant != "" {
+			manifest = fmt.Sprintf(`{"version":%q,"arch":%q,"variant":%q,"libc":%q}`, version, arch, variant, libc)
+		}
 		for rel, content := range map[string]string{
 			"manifest.json":             manifest,
 			"bin/atom-installer":        "#!/bin/sh\nexit 0\n",
@@ -819,7 +825,7 @@ func TestOfflineUpgradeValidationChecks(t *testing.T) {
 			_ = os.MkdirAll(filepath.Dir(full), 0o755)
 			_ = os.WriteFile(full, []byte(content), 0o755)
 		}
-		if err := release.SignPackageDir(pkgDir, version, arch, libc, priv); err != nil {
+		if err := release.SignPackageDirWithVariant(pkgDir, version, arch, variant, libc, priv); err != nil {
 			t.Fatal(err)
 		}
 		if tamper {
@@ -866,33 +872,44 @@ func TestOfflineUpgradeValidationChecks(t *testing.T) {
 	}
 
 	// Same version rejected.
-	if code, job := runUpload(t, buildPkgArchive("0.4.3", "amd64", "glibc", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "不高于当前版本") {
+	if code, job := runUpload(t, buildPkgArchive("0.4.3", "amd64", "", "glibc", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "不高于当前版本") {
 		t.Fatalf("same version: code=%d job=%+v", code, job)
 	}
 
 	// Older version (downgrade) rejected.
-	if code, job := runUpload(t, buildPkgArchive("0.4.2", "amd64", "glibc", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "不高于当前版本") {
+	if code, job := runUpload(t, buildPkgArchive("0.4.2", "amd64", "", "glibc", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "不高于当前版本") {
 		t.Fatalf("downgrade: code=%d job=%+v", code, job)
 	}
 
 	// Wrong arch rejected.
-	if code, job := runUpload(t, buildPkgArchive("0.4.4", "arm64", "glibc", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "平台不匹配") {
+	if code, job := runUpload(t, buildPkgArchive("0.4.4", "arm64", "", "glibc", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "平台不匹配") {
 		t.Fatalf("wrong arch: code=%d job=%+v", code, job)
 	}
 
 	// Wrong libc rejected.
-	if code, job := runUpload(t, buildPkgArchive("0.4.4", "amd64", "musl", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "平台不匹配") {
+	if code, job := runUpload(t, buildPkgArchive("0.4.4", "amd64", "", "musl", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "平台不匹配") {
 		t.Fatalf("wrong libc: code=%d job=%+v", code, job)
 	}
 
+	// v3 package rejected on non-v3 CPU.
+	if code, job := runUpload(t, buildPkgArchive("0.4.4", "amd64", "v3", "glibc", false)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "不支持 x86-64-v3") {
+		t.Fatalf("v3 on non-v3 cpu: code=%d job=%+v", code, job)
+	}
+
 	// Tampered package rejected before running atomdns check.
-	if code, job := runUpload(t, buildPkgArchive("0.4.4", "amd64", "glibc", true)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "校验失败") {
+	if code, job := runUpload(t, buildPkgArchive("0.4.4", "amd64", "", "glibc", true)); code != 202 || job.Phase != "failed" || !strings.Contains(job.Error, "校验失败") {
 		t.Fatalf("tampered package: code=%d job=%+v", code, job)
 	}
 
 	// Valid newer signed package passes verification and proceeds to candidate atomdns check.
-	if code, job := runUpload(t, buildPkgArchive("0.4.4", "amd64", "glibc", false)); code != 202 || job.Version != "0.4.4" || job.Phase != "failed" || !strings.Contains(job.Error, "候选版本无法读取现有配置") {
+	if code, job := runUpload(t, buildPkgArchive("0.4.4", "amd64", "", "glibc", false)); code != 202 || job.Version != "0.4.4" || job.Phase != "failed" || !strings.Contains(job.Error, "候选版本无法读取现有配置") {
 		t.Fatalf("valid signed package should reach atomdns check: code=%d job=%+v", code, job)
+	}
+
+	// On a v3-capable CPU, same-version v1 -> v3 upgrade is allowed and sets job.Variant = "v3".
+	maintenance.HostAMD64V3 = func() bool { return true }
+	if code, job := runUpload(t, buildPkgArchive("0.4.3", "amd64", "v3", "glibc", false)); code != 202 || job.Version != "0.4.3" || job.Variant != "v3" || job.Phase != "failed" || !strings.Contains(job.Error, "候选版本无法读取现有配置") {
+		t.Fatalf("same-version v1->v3 should reach atomdns check: code=%d job=%+v", code, job)
 	}
 
 	// Container deployment refuses offline upload.

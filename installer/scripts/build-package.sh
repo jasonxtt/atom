@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Assembles the four atom packages from parts that are already built (atomdns, WebUI), builds sing-box, mihomo and
-# atom-installer for both architectures, and writes the install.sh that goes with them. Nothing is published.
+# Assembles the six atom packages from parts that are already built (atomdns, WebUI), builds sing-box, mihomo and
+# atom-installer for all targets, and writes the install.sh that goes with them. Nothing is published.
 # atomdns is built on the Linux build host (release-build.yml); its artifacts are read from --atomdns-dir.
 #
 #   installer/scripts/build-package.sh --version 0.1.0 --atomdns-dir DIR \
@@ -8,14 +8,18 @@
 #       [--sing-box-bin DIR] [--repo owner/name] [--out DIR] [--signing-key FILE]
 #
 # DIR holds atomdns-linux-<variant>.tar.gz (each with an `atomdns` program in it) and atom-webui.tar.gz.
-# Package <- atomdns variant:  amd64 <- amd64,  arm64 <- arm64-gnu,  amd64-musl <- amd64-musl,  arm64-musl <- arm64
-# atom-installer and mihomo are static (CGO_ENABLED=0), one build per architecture, shared by glibc and musl.
+# Package <- atomdns variant:
+#   amd64 <- amd64,  amd64-v3 <- amd64-v3,  arm64 <- arm64-gnu,
+#   amd64-musl <- amd64-musl,  amd64-v3-musl <- amd64-v3-musl,  arm64-musl <- arm64
+# atom-installer is static (CGO_ENABLED=0, GOAMD64=v1 for amd64), one build per base architecture, so even on a
+# non-v3 host it runs cleanly to report an error instead of crashing with SIGILL.
+# mihomo is static (CGO_ENABLED=0), built for amd64 (GOAMD64=v1), amd64-v3 (GOAMD64=v3), and arm64.
 # sing-box without --sing-box-bin is cross-compiled here the same way, without the naive outbound (for development).
 # With --sing-box-bin DIR it is taken from DIR/sing-box-<package> (one per package, built with naive on the Linux
 # build host by build-sing-box.sh, which also writes DIR/sing-box-commit); the commit must match --sing-box-dir.
 #
-# Output (default installer/dist): atom-<version>-linux-{amd64,arm64,amd64-musl,arm64-musl}.tar.gz, install.sh
-# (this version and the four sha256 written into it), SHA256SUMS.
+# Output (default installer/dist): atom-<version>-linux-{amd64,amd64-v3,arm64,amd64-musl,amd64-v3-musl,arm64-musl}.tar.gz,
+# install.sh (this version and the six sha256 written into it), SHA256SUMS.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,8 +56,8 @@ done
 MIHOMO_VERSION="$(git -C "$MIHOMO_DIR" describe --tags --always)"
 [ -f "$CONFIG/config_custom.yaml" ] || { echo "no configuration at $CONFIG" >&2; exit 2; }
 
-# package name -> GOARCH, atomdns variant
-PACKAGES="amd64:amd64:amd64 arm64:arm64:arm64-gnu amd64-musl:amd64:amd64-musl arm64-musl:arm64:arm64"
+# package name -> GOARCH:arch_variant:atomdns_variant
+PACKAGES="amd64:amd64::amd64 amd64-v3:amd64:v3:amd64-v3 arm64:arm64::arm64-gnu amd64-musl:amd64::amd64-musl amd64-v3-musl:amd64:v3:amd64-v3-musl arm64-musl:arm64::arm64"
 for p in $PACKAGES; do
   v="${p##*:}"
   [ -f "$ATOMDNS_DIR/atomdns-linux-$v.tar.gz" ] || { echo "missing $ATOMDNS_DIR/atomdns-linux-$v.tar.gz" >&2; exit 2; }
@@ -89,7 +93,7 @@ rm -f "$OUT/atom-update-manifest.json"
 # Check every atomdns before anything is built: right architecture (ELF e_machine: x86_64 0x3e, aarch64 0xb7),
 # glibc packages need nothing newer than Ubuntu 22.04's glibc 2.35, musl packages must not reference glibc at all.
 for p in $PACKAGES; do
-  IFS=: read -r pkgname arch variant <<<"$p"
+  IFS=: read -r pkgname arch arch_variant variant <<<"$p"
   mkdir -p "$STAGE/x-$variant"
   tar -xzf "$ATOMDNS_DIR/atomdns-linux-$variant.tar.gz" -C "$STAGE/x-$variant"
   bin="$STAGE/x-$variant/atomdns"
@@ -110,7 +114,7 @@ done
 # Prebuilt sing-box: right architecture and, for musl packages, no glibc symbols.
 if [ -n "$SINGBOX_BIN" ]; then
   for p in $PACKAGES; do
-    IFS=: read -r pkgname arch variant <<<"$p"
+    IFS=: read -r pkgname arch arch_variant variant <<<"$p"
     bin="$SINGBOX_BIN/sing-box-$pkgname"
     want=3e; [ "$arch" = arm64 ] && want=b7
     got="$(od -An -tx1 -j18 -N2 "$bin" | tr -d ' \n')"
@@ -128,15 +132,23 @@ fi
 (cd "$INSTALLER" && go vet ./... && go test ./...)
 for arch in amd64 arm64; do
   mkdir -p "$STAGE/build/$arch"
-  (cd "$INSTALLER" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$VERSION -X main.updatePublicKey=$UPDATE_PUBLIC_KEY" \
+  goamd64=""; [ "$arch" = amd64 ] && goamd64=v1
+  (cd "$INSTALLER" && env CGO_ENABLED=0 GOOS=linux GOARCH="$arch" ${goamd64:+GOAMD64="$goamd64"} \
+    go build -trimpath -ldflags "-s -w -X main.version=$VERSION -X main.updatePublicKey=$UPDATE_PUBLIC_KEY" \
     -o "$STAGE/build/$arch/atom-installer" .)
-  [ -n "$SINGBOX_BIN" ] || (cd "$SINGBOX_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+done
+for target in amd64:amd64:v1 amd64-v3:amd64:v3 arm64:arm64:; do
+  IFS=: read -r buildkey arch goamd64 <<<"$target"
+  mkdir -p "$STAGE/build/$buildkey"
+  [ -n "$SINGBOX_BIN" ] || (cd "$SINGBOX_DIR" && env CGO_ENABLED=0 GOOS=linux GOARCH="$arch" ${goamd64:+GOAMD64="$goamd64"} \
+    go build -trimpath \
     -tags "$(cat "$HERE/sing-box-tags")" \
     -ldflags "-s -w -X github.com/sagernet/sing-box/constant.Version=$SINGBOX_VERSION $(cat release/LDFLAGS)" \
-    -o "$STAGE/build/$arch/sing-box" ./cmd/sing-box)
-  (cd "$MIHOMO_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+    -o "$STAGE/build/$buildkey/sing-box" ./cmd/sing-box)
+  (cd "$MIHOMO_DIR" && env CGO_ENABLED=0 GOOS=linux GOARCH="$arch" ${goamd64:+GOAMD64="$goamd64"} \
+    go build -trimpath \
     -ldflags "-s -w -X github.com/metacubex/mihomo/constant.Version=$MIHOMO_VERSION" \
-    -o "$STAGE/build/$arch/mihomo" .)
+    -o "$STAGE/build/$buildkey/mihomo" .)
 done
 
 if tar --version 2>/dev/null | grep -q GNU; then
@@ -148,21 +160,24 @@ fi
 SINGBOX_NAIVE=false; [ -z "$SINGBOX_BIN" ] || SINGBOX_NAIVE=true
 SHAS=""
 for p in $PACKAGES; do
-  IFS=: read -r pkgname arch variant <<<"$p"
+  IFS=: read -r pkgname arch arch_variant variant <<<"$p"
   libc=glibc; case "$pkgname" in *-musl) libc=musl ;; esac
+  buildkey="$arch"; [ "$arch_variant" = v3 ] && buildkey="amd64-v3"
   NAME="atom-$VERSION"
   PKG="$STAGE/$pkgname/$NAME"
   mkdir -p "$PKG/bin" "$PKG/config"
   cp "$STAGE/x-$variant/atomdns" "$PKG/bin/atomdns"
-  cp "$STAGE/build/$arch/mihomo" "$STAGE/build/$arch/atom-installer" "$PKG/bin/"
-  if [ -n "$SINGBOX_BIN" ]; then cp "$SINGBOX_BIN/sing-box-$pkgname" "$PKG/bin/sing-box"; else cp "$STAGE/build/$arch/sing-box" "$PKG/bin/sing-box"; fi
+  cp "$STAGE/build/$buildkey/mihomo" "$STAGE/build/$arch/atom-installer" "$PKG/bin/"
+  if [ -n "$SINGBOX_BIN" ]; then cp "$SINGBOX_BIN/sing-box-$pkgname" "$PKG/bin/sing-box"; else cp "$STAGE/build/$buildkey/sing-box" "$PKG/bin/sing-box"; fi
   cp "$WEBUI" "$PKG/atom-webui.tar.gz"
   chmod 0755 "$PKG"/bin/*
   (cd "$CONFIG" && tar -cf - --exclude README.md --exclude .DS_Store .) | (cd "$PKG/config" && tar -xf -)
+  variant_line=""
+  [ -z "$arch_variant" ] || variant_line=$'\n  "variant": "'"$arch_variant"'",'
   cat > "$PKG/manifest.json" <<JSON
 {
   "version": "$VERSION",
-  "arch": "$arch",
+  "arch": "$arch",${variant_line}
   "libc": "$libc",
   "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "atomdns": {"version": "$ATOMDNS_VERSION", "commit": "$(commit "$ATOM_ROOT/atomdns")", "sha256": "$(sha256 "$PKG/bin/atomdns")"},
@@ -173,13 +188,13 @@ for p in $PACKAGES; do
 }
 JSON
   sed -e "s|@VERSION@|$VERSION|g" -e "s|@REPO@|$REPO|g" -e "s|@BUNDLED@|1|g" \
-      -e "s|@SHA256_AMD64@||g" -e "s|@SHA256_ARM64@||g" \
-      -e "s|@SHA256_AMD64_MUSL@||g" -e "s|@SHA256_ARM64_MUSL@||g" \
+      -e "s|@SHA256_AMD64@||g" -e "s|@SHA256_AMD64_V3@||g" -e "s|@SHA256_ARM64@||g" \
+      -e "s|@SHA256_AMD64_MUSL@||g" -e "s|@SHA256_AMD64_V3_MUSL@||g" -e "s|@SHA256_ARM64_MUSL@||g" \
       "$HERE/install.sh.in" > "$PKG/install.sh"
   chmod 0755 "$PKG/install.sh"
   bash -n "$PKG/install.sh"
   if [ -n "$SIGNING_KEY" ]; then
-    "$HOST_INSTALLER" sign-package "$SIGNING_KEY" "$PKG" "$VERSION" "$arch" "$libc"
+    "$HOST_INSTALLER" sign-package "$SIGNING_KEY" "$PKG" "$VERSION" "$arch" "$libc" ${arch_variant:+"$arch_variant"}
   fi
   ARCHIVE="$OUT/$NAME-linux-$pkgname.tar.gz"
   rm -f "$ARCHIVE"
@@ -190,8 +205,8 @@ done
 
 sha_of() { for e in $SHAS; do [ "${e%%=*}" = "$1" ] && echo "${e#*=}"; done; }
 sed -e "s|@VERSION@|$VERSION|g" -e "s|@REPO@|$REPO|g" -e "s|@BUNDLED@|0|g" \
-    -e "s|@SHA256_AMD64@|$(sha_of amd64)|g" -e "s|@SHA256_ARM64@|$(sha_of arm64)|g" \
-    -e "s|@SHA256_AMD64_MUSL@|$(sha_of amd64-musl)|g" -e "s|@SHA256_ARM64_MUSL@|$(sha_of arm64-musl)|g" \
+    -e "s|@SHA256_AMD64@|$(sha_of amd64)|g" -e "s|@SHA256_AMD64_V3@|$(sha_of amd64-v3)|g" -e "s|@SHA256_ARM64@|$(sha_of arm64)|g" \
+    -e "s|@SHA256_AMD64_MUSL@|$(sha_of amd64-musl)|g" -e "s|@SHA256_AMD64_V3_MUSL@|$(sha_of amd64-v3-musl)|g" -e "s|@SHA256_ARM64_MUSL@|$(sha_of arm64-musl)|g" \
     "$HERE/install.sh.in" > "$OUT/install.sh"
 chmod 0755 "$OUT/install.sh"
 bash -n "$OUT/install.sh"

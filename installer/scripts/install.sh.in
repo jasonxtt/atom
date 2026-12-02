@@ -17,12 +17,14 @@
 #   sudo bash install.sh --pkg /path/to/atom-<version>-linux-<arch>.tar.gz
 #
 # Environment (all optional):
-#   ATOM_MIRRORS  prefixes put before the GitHub address, tried in turn after the direct download
-#   ATOM_REPO     owner/name of the GitHub repository that holds the release
-#   ATOM_PKG      a local package file or a URL to use instead of downloading the release (same as --pkg)
-#   ATOM_SHA256   the sha256 the package must have (default: the one of this script's version for the
-#                 package picked for this machine);
-#                 "skip" turns the check off, for a package of your own
+#   ATOM_MIRRORS      prefixes put before the GitHub address, tried in turn after the direct download
+#   ATOM_REPO         owner/name of the GitHub repository that holds the release
+#   ATOM_PKG          a local package file or a URL to use instead of downloading the release (same as --pkg)
+#   ATOM_ARCH_VARIANT optional on x86_64: "auto" (default, picks amd64-v3 when CPU supports x86-64-v3),
+#                     "v3" (force amd64-v3), or "v1" (force baseline amd64)
+#   ATOM_SHA256       the sha256 the package must have (default: the one of this script's version for the
+#                     package picked for this machine);
+#                     "skip" turns the check off, for a package of your own
 set -euo pipefail
 
 ATOM_VERSION="@VERSION@"
@@ -67,11 +69,38 @@ if [ "$ATOM_BUNDLED" = 1 ] && [ -z "$LOCAL_PKG_DIR" ] && [ -z "${ATOM_PKG:-}" ];
   die "请先完整解压离线安装包，再运行解压目录中的 install.sh"
 fi
 
+# cpu_supports_amd64_v3: returns 0 iff every CPU listed in /proc/cpuinfo advertises x86-64-v3 flags.
+cpu_supports_amd64_v3() {
+  [ -r /proc/cpuinfo ] || return 1
+  awk '
+    /^flags[ \t]*:/ {
+      seen = 1
+      sub(/^[^:]*:/, " ")
+      line = $0 " "
+      n = split("cx16 lahf_lm popcnt pni sse4_1 sse4_2 ssse3 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave", req, " ")
+      for (i = 1; i <= n; i++) {
+        if (index(line, " " req[i] " ") == 0) exit 1
+      }
+    }
+    END { if (!seen) exit 1 }
+  ' /proc/cpuinfo
+}
+
 # pick_package ARCH ID: prints "<package suffix> <sha256>", or fails when the combination is not supported.
 pick_package() {
-  local arch libc
+  local arch libc want_variant
   case "$1" in
-    x86_64) arch=amd64 ;;
+    x86_64)
+      want_variant="${ATOM_ARCH_VARIANT:-auto}"
+      case "$want_variant" in
+        auto|"")
+          if cpu_supports_amd64_v3; then arch=amd64-v3; else arch=amd64; fi
+          ;;
+        v3) arch=amd64-v3 ;;
+        v1) arch=amd64 ;;
+        *) die "无效的 ATOM_ARCH_VARIANT：$want_variant（可选 auto、v3、v1）" ;;
+      esac
+      ;;
     aarch64) arch=arm64 ;;
     *) return 1 ;;
   esac
@@ -81,10 +110,12 @@ pick_package() {
     *) return 1 ;;
   esac
   case "$arch$libc" in
-    amd64) echo "amd64 @SHA256_AMD64@" ;;
-    arm64) echo "arm64 @SHA256_ARM64@" ;;
-    amd64-musl) echo "amd64-musl @SHA256_AMD64_MUSL@" ;;
-    arm64-musl) echo "arm64-musl @SHA256_ARM64_MUSL@" ;;
+    amd64) echo "amd64 @SHA256_AMD64@ " ;;
+    amd64-v3) echo "amd64-v3 @SHA256_AMD64_V3@ @SHA256_AMD64@" ;;
+    arm64) echo "arm64 @SHA256_ARM64@ " ;;
+    amd64-musl) echo "amd64-musl @SHA256_AMD64_MUSL@ " ;;
+    amd64-v3-musl) echo "amd64-v3-musl @SHA256_AMD64_V3_MUSL@ @SHA256_AMD64_MUSL@" ;;
+    arm64-musl) echo "arm64-musl @SHA256_ARM64_MUSL@ " ;;
   esac
 }
 
@@ -147,7 +178,8 @@ if ! command -v ss >/dev/null; then
 fi
 
 PICK="$(pick_package "$ARCH" "$ID")" || die "没有适合这台机器的包（$ARCH，$ID）"
-read -r PKG_SUFFIX PKG_SHA256 <<<"$PICK"
+read -r PKG_SUFFIX PKG_SHA256 PKG_ALT_SHA256 <<<"$PICK"
+EXPLICIT_SHA256="${ATOM_SHA256:-}"
 if [ -z "${ATOM_SHA256:-}" ]; then
   if [ -n "$PKG_SHA256" ]; then
     ATOM_SHA256="$PKG_SHA256"
@@ -159,18 +191,26 @@ ASSET="atom-${ATOM_VERSION}-linux-${PKG_SUFFIX}.tar.gz"
 RELEASE_URL="https://github.com/${ATOM_REPO}/releases/download/v${ATOM_VERSION}/${ASSET}"
 
 check_pkg_manifest() {
-  local dir="$1" pkg_arch pkg_libc want_arch want_libc
+  local dir="$1" pkg_arch pkg_variant pkg_libc want_arch want_libc want_libc_suffix
   [ -f "$dir/manifest.json" ] || die "安装包缺少 manifest.json"
   pkg_arch="$(sed -n 's/.*"arch": *"\([^"]*\)".*/\1/p' "$dir/manifest.json" | head -1)"
+  pkg_variant="$(sed -n 's/.*"variant": *"\([^"]*\)".*/\1/p' "$dir/manifest.json" | head -1)"
   pkg_libc="$(sed -n 's/.*"libc": *"\([^"]*\)".*/\1/p' "$dir/manifest.json" | head -1)"
   want_arch="${PKG_SUFFIX%-musl}"
+  want_arch="${want_arch%-v3}"
   want_libc="glibc"
-  case "$PKG_SUFFIX" in *-musl) want_libc="musl" ;; esac
+  want_libc_suffix=""
+  case "$PKG_SUFFIX" in *-musl) want_libc="musl"; want_libc_suffix="-musl" ;; esac
   if [ -n "$pkg_arch" ] && [ "$pkg_arch" != "$want_arch" ]; then
     die "安装包架构不匹配（包内：${pkg_arch}，本机：${want_arch}），请使用 ${ASSET}"
   fi
   if [ -n "$pkg_libc" ] && [ "$pkg_libc" != "$want_libc" ]; then
     die "安装包系统类型不匹配（包内：${pkg_libc}，本机：${want_libc}），请使用 ${ASSET}"
+  fi
+  if [ "$pkg_variant" = "v3" ]; then
+    if [ "$want_arch" != "amd64" ] || ! cpu_supports_amd64_v3; then
+      die "安装包为 amd64-v3 版本，当前机器 CPU 不支持 x86-64-v3（AVX2），请使用 atom-${ATOM_VERSION}-linux-amd64${want_libc_suffix}.tar.gz"
+    fi
   fi
 }
 
@@ -272,7 +312,13 @@ fetch() { # url dest: gives up when the connection takes 6s or the speed stays u
 
 verify() {
   [ "$ATOM_SHA256" = skip ] && return 0
-  [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$ATOM_SHA256" ]
+  local got
+  got="$(sha256sum "$1" | cut -d' ' -f1)"
+  [ "$got" = "$ATOM_SHA256" ] && return 0
+  if [ -n "${ATOM_PKG:-}" ] && [ -z "$EXPLICIT_SHA256" ] && [ -n "${PKG_ALT_SHA256:-}" ] && [ "$got" = "$PKG_ALT_SHA256" ]; then
+    return 0
+  fi
+  return 1
 }
 
 download() {

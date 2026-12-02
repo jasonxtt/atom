@@ -96,6 +96,59 @@ func CheckArch(goarch string) string {
 	return ""
 }
 
+// CPUInfoPath is the procfs path read by CPUAMD64V3; tests may override it.
+var CPUInfoPath = "/proc/cpuinfo"
+
+// Required /proc/cpuinfo flags for x86-64-v3 (psABI level 2 + level 3).
+// On Linux, the kernel exposes LZCNT as "abm" and clears avx/avx2 if OSXSAVE is unavailable.
+var amd64V3Flags = []string{
+	"cx16", "lahf_lm", "popcnt", "pni", "sse4_1", "sse4_2", "ssse3",
+	"avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe", "xsave",
+}
+
+// ParseCPUInfoAMD64V3 reports whether every CPU described in /proc/cpuinfo supports x86-64-v3.
+func ParseCPUInfoAMD64V3(text string) bool {
+	seen := false
+	sc := bufio.NewScanner(strings.NewReader(text))
+	for sc.Scan() {
+		line := sc.Text()
+		key, rest, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(key) != "flags" {
+			continue
+		}
+		seen = true
+		present := make(map[string]struct{}, 64)
+		for _, f := range strings.Fields(rest) {
+			present[f] = struct{}{}
+		}
+		for _, req := range amd64V3Flags {
+			if _, ok := present[req]; !ok {
+				return false
+			}
+		}
+	}
+	return seen
+}
+
+// CPUAMD64V3 reports whether the host should use amd64-v3 binaries.
+// ATOM_ARCH_VARIANT=v1 forces baseline amd64; ATOM_ARCH_VARIANT=v3 forces v3 on amd64.
+func CPUAMD64V3() bool {
+	if runtime.GOARCH != "amd64" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ATOM_ARCH_VARIANT"))) {
+	case "v1":
+		return false
+	case "v3":
+		return true
+	}
+	data, err := os.ReadFile(CPUInfoPath)
+	if err != nil {
+		return false
+	}
+	return ParseCPUInfoAMD64V3(string(data))
+}
+
 func CheckSystem() SystemInfo {
 	info := SystemInfo{Arch: runtime.GOARCH, Problems: []string{}}
 	info.Hostname, _ = os.Hostname()

@@ -63,6 +63,7 @@ type MaintenanceJob struct {
 	Phase      string     `json:"phase"`
 	Source     string     `json:"source,omitempty"`
 	Version    string     `json:"version,omitempty"`
+	Variant    string     `json:"variant,omitempty"`
 	Error      string     `json:"error,omitempty"`
 	Backup     string     `json:"backup,omitempty"`
 	Blocking   bool       `json:"blocking"`

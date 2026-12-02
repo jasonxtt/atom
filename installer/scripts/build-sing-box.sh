@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the four sing-box binaries with the naive outbound (cgo, statically linked against cronet) for the atom
+# Builds the six sing-box binaries with the naive outbound (cgo, statically linked against cronet) for the atom
 # packages. Run it on the Linux build host (vm92), not on the Mac: cronet needs the Chromium clang toolchain and the
 # Debian/OpenWrt sysroots that cronet-go downloads, roughly 3-4 GB per target and architecture.
 #
@@ -8,14 +8,15 @@
 # DIR is a sing-box checkout at the commit pinned by the atom repository (a plain checkout, git bundle or rsync copy
 # is fine). A `go` of 1.25 or newer must be on PATH (vm92's system Go is older: unpack a newer one under --work).
 # --work   keeps the cronet-go checkout, the downloaded toolchains and the Go caches (default $HOME/atom-build/naive).
-# --targets  any of amd64 arm64 amd64-musl arm64-musl (default: all four). glibc builds link against the Debian
-#            bullseye sysroot (glibc 2.31); musl builds use the OpenWrt sysroot and add the with_musl tag.
+# --targets  any of amd64 amd64-v3 arm64 amd64-musl amd64-v3-musl arm64-musl (default: all six). glibc builds link
+#            against the Debian bullseye sysroot (glibc 2.31); musl builds use the OpenWrt sysroot and add with_musl.
 # Output: DIR/sing-box-<package>  (one per target, named like the atom packages) and DIR/sing-box-commit, which
 #         build-package.sh --sing-box-bin reads. Linker flags follow sing-box/.github/workflows/build.yml; tags are
 #         only what atom uses (sing-box-tags next to this script) plus the naive outbound.
 set -euo pipefail
 
-SINGBOX_DIR="" OUT="" WORK="${HOME}/atom-build/naive" VERSION="" TARGETS="amd64 arm64 amd64-musl arm64-musl"
+ALL_TARGETS="amd64 amd64-v3 arm64 amd64-musl amd64-v3-musl arm64-musl"
+SINGBOX_DIR="" OUT="" WORK="${HOME}/atom-build/naive" VERSION="" TARGETS="$ALL_TARGETS"
 while [ $# -gt 0 ]; do
   case "$1" in
     --sing-box-dir) SINGBOX_DIR="$2"; shift 2 ;;
@@ -30,7 +31,7 @@ done
 [ -n "$OUT" ] || { echo "--out DIR is required" >&2; exit 2; }
 [ "$(uname -s)" = Linux ] || { echo "run this on the Linux build host" >&2; exit 2; }
 for t in $TARGETS; do
-  case "$t" in amd64|arm64|amd64-musl|arm64-musl) ;; *) echo "unknown target $t" >&2; exit 2 ;; esac
+  case "$t" in amd64|amd64-v3|arm64|amd64-musl|amd64-v3-musl|arm64-musl) ;; *) echo "unknown target $t" >&2; exit 2 ;; esac
 done
 need="$(sed -n 's/^go \([0-9]*\.[0-9]*\).*/\1/p' "$SINGBOX_DIR/go.mod" | head -1)"
 have="$(go env GOVERSION | sed 's/^go//')"
@@ -65,14 +66,18 @@ if [ ! -f "$WORK/.keyring-ok" ]; then
   touch "$WORK/.keyring-ok"
 fi
 
-rm -f "$OUT/sing-box-commit" "$OUT"/sing-box-{amd64,arm64,amd64-musl,arm64-musl}
+rm -f "$OUT/sing-box-commit" "$OUT"/sing-box-{amd64,amd64-v3,arm64,amd64-musl,amd64-v3-musl,arm64-musl}
 TAGS_GLIBC="$(cat "$(dirname "${BASH_SOURCE[0]}")/sing-box-tags"),with_naive_outbound"
 LDFLAGS_SHARED="$(cat "$SINGBOX_DIR/release/LDFLAGS")"
 for t in $TARGETS; do
-  arch="${t%-musl}" libc=""
+  arch="${t%-musl}" libc="" goamd64=""
+  case "$arch" in
+    amd64-v3) arch=amd64; goamd64=v3 ;;
+    amd64) goamd64=v1 ;;
+  esac
   tags="$TAGS_GLIBC"
   case "$t" in *-musl) libc="--libc=musl"; tags="$tags,with_musl" ;; esac
-  echo "== sing-box $VERSION for linux/$t"
+  echo "== sing-box $VERSION for linux/$t (GOARCH=$arch${goamd64:+ GOAMD64=$goamd64})"
   # shellcheck disable=SC2086
   # downloads from Google and Debian hosts fail now and then; finished parts are kept, so just try again
   ok=""
@@ -87,12 +92,13 @@ for t in $TARGETS; do
     envvars="$(go run ./cmd/build-naive --target=linux/$arch $libc env --export)"
     eval "$envvars"
     cd "$SINGBOX_DIR"
-    CGO_ENABLED=1 GOOS=linux GOARCH=$arch go build -trimpath -tags "$tags" \
+    env CGO_ENABLED=1 GOOS=linux GOARCH="$arch" ${goamd64:+GOAMD64="$goamd64"} \
+      go build -trimpath -tags "$tags" \
       -ldflags "-X github.com/sagernet/sing-box/constant.Version=$VERSION $LDFLAGS_SHARED -s -w -buildid=" \
       -o "$OUT/sing-box-$t" ./cmd/sing-box
   )
   ls -l "$OUT/sing-box-$t"
 done
-# old outputs are removed at the start, so the stamp is only written when this run produced all four
-all=1; for t in amd64 arm64 amd64-musl arm64-musl; do [ -f "$OUT/sing-box-$t" ] || all=""; done
+# old outputs are removed at the start, so the stamp is only written when this run produced all six
+all=1; for t in $ALL_TARGETS; do [ -f "$OUT/sing-box-$t" ] || all=""; done
 [ -z "$all" ] || echo "$COMMIT" > "$OUT/sing-box-commit"

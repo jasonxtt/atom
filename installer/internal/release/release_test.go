@@ -68,7 +68,7 @@ func answerSOCKS(listener net.Listener) error {
 func TestSignedAtomRelease(t *testing.T) {
 	dir := t.TempDir()
 	version := "1.2.3"
-	for _, platform := range packagePlatforms {
+	for _, platform := range append(append([]string{}, packagePlatforms...), variantPlatforms...) {
 		path := filepath.Join(dir, ReleasePackageName(version, platform))
 		if err := os.WriteFile(path, []byte(platform), 0o600); err != nil {
 			t.Fatal(err)
@@ -101,10 +101,56 @@ func TestSignedAtomRelease(t *testing.T) {
 			}
 		}
 	}
+	// ResolveUpdateAsset selects v3 on amd64 when CPU supports v3, otherwise falls back to baseline.
+	for _, tc := range []struct {
+		arch, distro string
+		v3           bool
+		wantPlat     string
+		wantVariant  string
+		wantLibc     string
+	}{
+		{"amd64", "debian", true, "amd64-v3", "v3", "glibc"},
+		{"amd64", "ubuntu", true, "amd64-v3", "v3", "glibc"},
+		{"amd64", "alpine", true, "amd64-v3-musl", "v3", "musl"},
+		{"amd64", "debian", false, "amd64", "", "glibc"},
+		{"amd64", "alpine", false, "amd64-musl", "", "musl"},
+		{"arm64", "debian", true, "arm64", "", "glibc"},
+		{"arm64", "alpine", true, "arm64-musl", "", "musl"},
+	} {
+		asset, variant, libc, err := ResolveUpdateAsset(release, tc.arch, tc.distro, tc.v3)
+		if err != nil || asset.Name != ReleasePackageName(version, tc.wantPlat) || variant != tc.wantVariant || libc != tc.wantLibc {
+			t.Fatalf("%+v: got (%+v, %q, %q, %v)", tc, asset, variant, libc, err)
+		}
+	}
+	// Legacy v0.4.5 compatibility: unmarshaling Payload into a 4-asset struct ignores Variants.
 	var signed SignedRelease
 	if err := json.Unmarshal(raw, &signed); err != nil {
 		t.Fatal(err)
 	}
+	var legacy struct {
+		Version string                  `json:"version"`
+		Assets  map[string]ReleaseAsset `json:"assets"`
+	}
+	if err := json.Unmarshal(signed.Payload, &legacy); err != nil || legacy.Version != version || len(legacy.Assets) != 4 {
+		t.Fatalf("legacy compatibility broken: %+v err=%v", legacy, err)
+	}
+	// Legacy manifest without Variants still verifies and falls back cleanly to baseline amd64.
+	legacyPayload, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyRaw, err := json.Marshal(SignedRelease{Payload: legacyPayload, Signature: ed25519.Sign(key, legacyPayload)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyRel, err := VerifyRelease(legacyRaw, public)
+	if err != nil {
+		t.Fatalf("verify legacy manifest: %v", err)
+	}
+	if asset, variant, libc, err := ResolveUpdateAsset(legacyRel, "amd64", "debian", true); err != nil || asset.Name != ReleasePackageName(version, "amd64") || variant != "" || libc != "glibc" {
+		t.Fatalf("legacy fallback: got (%+v, %q, %q, %v)", asset, variant, libc, err)
+	}
+
 	signed.Payload = bytes.Replace(signed.Payload, []byte("1.2.3"), []byte("9.9.9"), 1)
 	modified, err := json.Marshal(signed)
 	if err != nil {
@@ -226,5 +272,17 @@ func TestSignedPackageDirVerification(t *testing.T) {
 	}
 	if _, err := VerifyPackageDir(dir, otherPub); err == nil {
 		t.Fatal("accepted package with wrong public key")
+	}
+
+	// amd64 v3 variant signing and verification.
+	if err := SignPackageDirWithVariant(dir, "1.2.3", "amd64", "v3", "glibc", priv); err != nil {
+		t.Fatal(err)
+	}
+	gotV3, err := VerifyPackageDir(dir, pub)
+	if err != nil || gotV3.Arch != "amd64" || gotV3.Variant != "v3" || gotV3.Libc != "glibc" {
+		t.Fatalf("verify v3 package: %+v %v", gotV3, err)
+	}
+	if err := SignPackageDirWithVariant(dir, "1.2.3", "arm64", "v3", "glibc", priv); err == nil {
+		t.Fatal("accepted invalid arm64/v3 target")
 	}
 }

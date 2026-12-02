@@ -19,6 +19,7 @@ import (
 var (
 	OSReleasePath = "/etc/os-release"
 	HostArch      = func() string { return runtime.GOARCH }
+	HostAMD64V3   = platform.CPUAMD64V3
 )
 
 func (m *Service) runUpdate(st *platform.InstallState, job platform.MaintenanceJob, operation *os.File) {
@@ -86,21 +87,30 @@ func (m *Service) offlineUpgrade(st *platform.InstallState, job platform.Mainten
 	var pkgManifest struct {
 		Version string `json:"version"`
 		Arch    string `json:"arch"`
+		Variant string `json:"variant"`
 		Libc    string `json:"libc"`
 	}
 	if err := platform.ReadJSON(filepath.Join(pkg, "manifest.json"), &pkgManifest); err != nil {
 		return fmt.Errorf("离线安装包缺少有效的 manifest.json")
 	}
-	if pkgManifest.Version != signedPkg.Version || pkgManifest.Arch != signedPkg.Arch || pkgManifest.Libc != signedPkg.Libc {
+	if pkgManifest.Version != signedPkg.Version || pkgManifest.Arch != signedPkg.Arch ||
+		pkgManifest.Variant != signedPkg.Variant || pkgManifest.Libc != signedPkg.Libc {
 		return fmt.Errorf("离线安装包 manifest.json 与签名信息不符")
 	}
 	if signedPkg.Arch != arch || signedPkg.Libc != expectedLibc {
 		return fmt.Errorf("离线安装包平台不匹配（包为 %s/%s，本机需要 %s/%s）", signedPkg.Arch, signedPkg.Libc, arch, expectedLibc)
 	}
-	if core.CompareVersions(signedPkg.Version, st.Version) <= 0 {
+	if signedPkg.Variant == "v3" && (arch != "amd64" || !HostAMD64V3()) {
+		return fmt.Errorf("离线安装包为 amd64-v3 版本，当前机器 CPU 不支持 x86-64-v3（AVX2），请改用标准 amd64 安装包")
+	}
+	curVariant := core.InstalledVariant(m.paths)
+	if !core.IsUpgradeTarget(signedPkg.Version, signedPkg.Variant, st.Version, curVariant) {
 		return fmt.Errorf("离线包版本 %s 不高于当前版本 %s（同版本重装或降级请使用命令行 --force）", signedPkg.Version, st.Version)
 	}
-	if err := m.Change(func(job *platform.MaintenanceJob) { job.Version = signedPkg.Version }); err != nil {
+	if err := m.Change(func(job *platform.MaintenanceJob) {
+		job.Version = signedPkg.Version
+		job.Variant = signedPkg.Variant
+	}); err != nil {
 		return err
 	}
 	return m.commitValidatedPackage(st, pkg, signedPkg.Version, stage, operation)
@@ -124,19 +134,25 @@ func (m *Service) update(st *platform.InstallState, job platform.MaintenanceJob,
 		return err
 	}
 	arch := HostArch()
-	plat, err := release.UpdatePlatform(arch, platform.ParseOSRelease(string(osRelease))["ID"])
+	distro := platform.ParseOSRelease(string(osRelease))["ID"]
+	asset, targetVariant, expectedLibc, err := release.ResolveUpdateAsset(rel, arch, distro, arch == "amd64" && HostAMD64V3())
 	if err != nil {
 		return err
 	}
+	curVariant := core.InstalledVariant(p)
 	if job.Kind == "check" {
 		if err := m.Change(func(job *platform.MaintenanceJob) {
-			if core.CompareVersions(rel.Version, st.Version) > 0 {
+			if core.IsUpgradeTarget(rel.Version, targetVariant, st.Version, curVariant) {
 				job.Version = rel.Version
+				job.Variant = targetVariant
 			}
 		}); err != nil {
 			return err
 		}
 		return m.Finish("success", nil)
+	}
+	if !core.IsUpgradeTarget(rel.Version, targetVariant, st.Version, curVariant) {
+		return fmt.Errorf("当前已是最新版本")
 	}
 
 	stage, err := os.MkdirTemp(p.Run(""), "update-")
@@ -144,9 +160,11 @@ func (m *Service) update(st *platform.InstallState, job platform.MaintenanceJob,
 		return err
 	}
 	defer os.RemoveAll(stage)
-	asset := rel.Assets[plat]
 	archive := filepath.Join(stage, asset.Name)
-	if err := m.Change(func(job *platform.MaintenanceJob) { job.Phase = "downloading" }); err != nil {
+	if err := m.Change(func(job *platform.MaintenanceJob) {
+		job.Phase = "downloading"
+		job.Variant = targetVariant
+	}); err != nil {
 		return err
 	}
 	if err := release.FetchUpdatePackage(release.ReleaseBase+route+asset.Name, archive, asset, sources, log, m.currentSource); err != nil {
@@ -162,16 +180,14 @@ func (m *Service) update(st *platform.InstallState, job platform.MaintenanceJob,
 	var pkgManifest struct {
 		Version string `json:"version"`
 		Arch    string `json:"arch"`
+		Variant string `json:"variant"`
 		Libc    string `json:"libc"`
 	}
 	if err := platform.ReadJSON(filepath.Join(pkg, "manifest.json"), &pkgManifest); err != nil {
 		return err
 	}
-	expectedLibc := "glibc"
-	if plat != arch {
-		expectedLibc = "musl"
-	}
-	if pkgManifest.Version != rel.Version || pkgManifest.Arch != arch || pkgManifest.Libc != expectedLibc {
+	if pkgManifest.Version != rel.Version || pkgManifest.Arch != arch ||
+		pkgManifest.Variant != targetVariant || pkgManifest.Libc != expectedLibc {
 		return fmt.Errorf("升级包内部的版本或平台与发布清单不符")
 	}
 	return m.commitValidatedPackage(st, pkg, rel.Version, stage, operation)
@@ -273,7 +289,7 @@ func CmdApplyPanelUpgrade(args []string) error {
 	if err != nil {
 		return err
 	}
-	if ins.Version != job.Version || core.CompareVersions(ins.Version, st.Version) <= 0 {
+	if ins.Version != job.Version || !core.IsUpgradeTarget(ins.Version, ins.Variant, st.Version, core.InstalledVariant(p)) {
 		return fmt.Errorf("候选包和升级事务不匹配")
 	}
 	log := platform.StderrLogger{}

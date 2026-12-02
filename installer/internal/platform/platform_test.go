@@ -602,3 +602,28 @@ func TestOpenRCStatusCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCPUInfoAMD64V3(t *testing.T) {
+	v3 := "processor\t: 0\nflags\t\t: fpu sse sse2 pni ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt xsave avx f16c lahf_lm abm bmi1 avx2 bmi2\n"
+	if !platform.ParseCPUInfoAMD64V3(v3) {
+		t.Fatal("expected v3 cpuinfo to pass")
+	}
+	// Missing avx2 (e.g. Celeron J4125 / N5105 or QEMU x86-64-v2-AES)
+	v2 := "processor\t: 0\nflags\t\t: fpu sse sse2 pni ssse3 cx16 sse4_1 sse4_2 popcnt xsave lahf_lm\n"
+	if platform.ParseCPUInfoAMD64V3(v2) {
+		t.Fatal("expected v2 cpuinfo to fail")
+	}
+	// Missing abm/lzcnt
+	noABM := "processor\t: 0\nflags\t\t: pni ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt xsave avx f16c lahf_lm bmi1 avx2 bmi2\n"
+	if platform.ParseCPUInfoAMD64V3(noABM) {
+		t.Fatal("expected cpuinfo without abm to fail")
+	}
+	// Heterogeneous: core 0 has v3, core 1 lacks bmi2
+	mixed := v3 + "\nprocessor\t: 1\nflags\t\t: pni ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt xsave avx f16c lahf_lm abm bmi1 avx2\n"
+	if platform.ParseCPUInfoAMD64V3(mixed) {
+		t.Fatal("expected mixed cpuinfo where one core lacks bmi2 to fail")
+	}
+	if platform.ParseCPUInfoAMD64V3("Features\t: fp asimd aes\n") {
+		t.Fatal("expected arm64 cpuinfo without x86 flags to fail")
+	}
+}

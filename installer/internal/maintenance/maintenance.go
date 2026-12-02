@@ -84,13 +84,21 @@ func (m *Service) Overview(w http.ResponseWriter) {
 		return
 	}
 	stVersion := st.Version
+	stVariant := core.InstalledVariant(m.paths)
 	if m.job != nil && m.job.Blocking && m.job.Backup != "" {
 		var old platform.InstallState
 		if platform.ReadJSON(filepath.Join(m.paths.Backup(), m.job.Backup, "etc", "install.json"), &old) == nil {
 			stVersion = old.Version
 		}
+		var oldManifest platform.Manifest
+		if platform.ReadJSON(filepath.Join(m.paths.Backup(), m.job.Backup, "share", "manifest.json"), &oldManifest) == nil {
+			stVariant = oldManifest.Variant
+		}
 	}
 	view := map[string]any{"version": stVersion, "online": release.UpdatePublicKey() != ""}
+	if stVariant != "" {
+		view["variant"] = stVariant
+	}
 	if m.job != nil {
 		view["job"] = m.job
 	}
@@ -185,9 +193,13 @@ func (m *Service) Start(w http.ResponseWriter, r *http.Request) {
 		platform.WriteErr(w, 503, "没有已完成的 Atom 安装")
 		return
 	}
-	if kind == "upgrade" && core.CompareVersions(upgrade.Version, st.Version) <= 0 {
-		platform.WriteErr(w, 409, "请选择比当前版本更新的正式发布")
-		return
+	if kind == "upgrade" {
+		cmp := core.CompareVersions(upgrade.Version, st.Version)
+		canUpgradeToV3 := cmp == 0 && HostArch() == "amd64" && HostAMD64V3() && core.InstalledVariant(m.paths) != "v3"
+		if cmp < 0 || (cmp == 0 && !canUpgradeToV3) {
+			platform.WriteErr(w, 409, "请选择比当前版本更新的正式发布")
+			return
+		}
 	}
 	if kind == "reset" && platform.WizardRunning(m.paths) {
 		platform.WriteErr(w, 409, "安装向导已在运行，请先关闭它")

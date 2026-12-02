@@ -29,7 +29,7 @@ func (ins *Installer) KeepShipped() error {
 		if err := platform.CopyFileAtomic(filepath.Join(ins.PkgDir, "atom-webui.tar.gz"), filepath.Join(next, "atom-webui.tar.gz"), 0o644); err != nil {
 			return err
 		}
-		m := platform.Manifest{Version: ins.Version}
+		m := platform.Manifest{Version: ins.Version, Variant: ins.Variant}
 		if data, err := os.ReadFile(filepath.Join(ins.PkgDir, "manifest.json")); err == nil {
 			return platform.WriteFileAtomic(filepath.Join(next, "manifest.json"), data, 0o644)
 		}

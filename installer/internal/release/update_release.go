@@ -27,10 +27,11 @@ const (
 	maxPackageSignature  = 512 << 10
 )
 
-// The release builder embeds the public key in all four installer binaries.
+// The release builder embeds the public key in all installer binaries.
 var updatePublicKey string
 var ReleaseVersion = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 var packagePlatforms = []string{"amd64", "arm64", "amd64-musl", "arm64-musl"}
+var variantPlatforms = []string{"amd64-v3", "amd64-v3-musl"}
 
 type ReleaseAsset struct {
 	Name   string `json:"name"`
@@ -39,8 +40,9 @@ type ReleaseAsset struct {
 }
 
 type UpdateRelease struct {
-	Version string                  `json:"version"`
-	Assets  map[string]ReleaseAsset `json:"assets"`
+	Version  string                  `json:"version"`
+	Assets   map[string]ReleaseAsset `json:"assets"`
+	Variants map[string]ReleaseAsset `json:"variants,omitempty"`
 }
 
 type SignedRelease struct {
@@ -56,6 +58,7 @@ type PackageFile struct {
 type SignedPackage struct {
 	Version string                 `json:"version"`
 	Arch    string                 `json:"arch"`
+	Variant string                 `json:"variant,omitempty"`
 	Libc    string                 `json:"libc"`
 	Files   map[string]PackageFile `json:"files"`
 }
@@ -78,6 +81,44 @@ func UpdatePlatform(arch, distro string) (string, error) {
 	}
 }
 
+// ResolveUpdateAsset selects the release asset for (arch, distro), preferring amd64-v3 when
+// amd64V3 is true and the manifest offers the matching v3 variant, otherwise falling back to baseline.
+func ResolveUpdateAsset(rel *UpdateRelease, arch, distro string, amd64V3 bool) (ReleaseAsset, string, string, error) {
+	basePlat, err := UpdatePlatform(arch, distro)
+	if err != nil {
+		return ReleaseAsset{}, "", "", err
+	}
+	libc := "glibc"
+	if strings.HasSuffix(basePlat, "-musl") {
+		libc = "musl"
+	}
+	if arch == "amd64" && amd64V3 && rel != nil && len(rel.Variants) > 0 {
+		v3Plat := "amd64-v3"
+		if libc == "musl" {
+			v3Plat = "amd64-v3-musl"
+		}
+		if asset, ok := rel.Variants[v3Plat]; ok && asset.Name != "" {
+			return asset, "v3", libc, nil
+		}
+	}
+	return rel.Assets[basePlat], "", libc, nil
+}
+
+func validReleaseAsset(version, plat string, asset ReleaseAsset) bool {
+	hash, err := hex.DecodeString(asset.SHA256)
+	return asset.Name == ReleasePackageName(version, plat) && asset.Size > 0 &&
+		asset.Size <= maxUpdatePackage && err == nil && len(hash) == 32
+}
+
+func isKnownVariantPlatform(plat string) bool {
+	for _, known := range variantPlatforms {
+		if plat == known {
+			return true
+		}
+	}
+	return false
+}
+
 func VerifyRelease(raw []byte, public ed25519.PublicKey) (*UpdateRelease, error) {
 	var signed SignedRelease
 	if len(public) != ed25519.PublicKeySize || json.Unmarshal(raw, &signed) != nil ||
@@ -89,12 +130,14 @@ func VerifyRelease(raw []byte, public ed25519.PublicKey) (*UpdateRelease, error)
 		!ReleaseVersion.MatchString(release.Version) || len(release.Assets) != len(packagePlatforms) {
 		return nil, fmt.Errorf("升级清单格式无效")
 	}
-	for _, platform := range packagePlatforms {
-		asset := release.Assets[platform]
-		hash, err := hex.DecodeString(asset.SHA256)
-		if asset.Name != ReleasePackageName(release.Version, platform) || asset.Size <= 0 ||
-			asset.Size > maxUpdatePackage || err != nil || len(hash) != 32 {
-			return nil, fmt.Errorf("升级清单中的 %s 安装包无效", platform)
+	for _, plat := range packagePlatforms {
+		if !validReleaseAsset(release.Version, plat, release.Assets[plat]) {
+			return nil, fmt.Errorf("升级清单中的 %s 安装包无效", plat)
+		}
+	}
+	for plat, asset := range release.Variants {
+		if !isKnownVariantPlatform(plat) || !validReleaseAsset(release.Version, plat, asset) {
+			return nil, fmt.Errorf("升级清单中的 %s 安装包无效", plat)
 		}
 	}
 	return &release, nil
@@ -124,7 +167,11 @@ func SignUpdateRelease(dir, version string, key ed25519.PrivateKey) error {
 	if !ReleaseVersion.MatchString(version) {
 		return fmt.Errorf("版本必须是 X.Y.Z")
 	}
-	release := UpdateRelease{Version: version, Assets: make(map[string]ReleaseAsset)}
+	release := UpdateRelease{
+		Version:  version,
+		Assets:   make(map[string]ReleaseAsset),
+		Variants: make(map[string]ReleaseAsset),
+	}
 	for _, plat := range packagePlatforms {
 		name := ReleasePackageName(version, plat)
 		path := filepath.Join(dir, name)
@@ -133,6 +180,15 @@ func SignUpdateRelease(dir, version string, key ed25519.PrivateKey) error {
 			return err
 		}
 		release.Assets[plat] = ReleaseAsset{name, info.Size(), platform.FileSHA256(path)}
+	}
+	for _, plat := range variantPlatforms {
+		name := ReleasePackageName(version, plat)
+		path := filepath.Join(dir, name)
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		release.Variants[plat] = ReleaseAsset{name, info.Size(), platform.FileSHA256(path)}
 	}
 	payload, err := json.Marshal(release)
 	if err != nil {
@@ -157,8 +213,11 @@ func DecodeUpdatePublicKey() (ed25519.PublicKey, error) {
 	return ed25519.PublicKey(key), nil
 }
 
-func validPackageTarget(arch, libc string) bool {
-	return (arch == "amd64" || arch == "arm64") && (libc == "glibc" || libc == "musl")
+func validPackageTarget(arch, variant, libc string) bool {
+	if (arch != "amd64" && arch != "arm64") || (libc != "glibc" && libc != "musl") {
+		return false
+	}
+	return variant == "" || (variant == "v3" && arch == "amd64")
 }
 
 func validPackageRelPath(rel string) bool {
@@ -170,11 +229,15 @@ func validPackageRelPath(rel string) bool {
 }
 
 func SignPackageDir(dir, version, arch, libc string, key ed25519.PrivateKey) error {
+	return SignPackageDirWithVariant(dir, version, arch, "", libc, key)
+}
+
+func SignPackageDirWithVariant(dir, version, arch, variant, libc string, key ed25519.PrivateKey) error {
 	if !ReleaseVersion.MatchString(version) {
 		return fmt.Errorf("版本必须是 X.Y.Z")
 	}
-	if !validPackageTarget(arch, libc) {
-		return fmt.Errorf("无效的架构或 libc：%s/%s", arch, libc)
+	if !validPackageTarget(arch, variant, libc) {
+		return fmt.Errorf("无效的架构、变体或 libc：%s/%s/%s", arch, variant, libc)
 	}
 	files := make(map[string]PackageFile)
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -212,7 +275,7 @@ func SignPackageDir(dir, version, arch, libc string, key ed25519.PrivateKey) err
 	if len(files) == 0 {
 		return fmt.Errorf("安装包目录为空")
 	}
-	payload, err := json.Marshal(SignedPackage{Version: version, Arch: arch, Libc: libc, Files: files})
+	payload, err := json.Marshal(SignedPackage{Version: version, Arch: arch, Variant: variant, Libc: libc, Files: files})
 	if err != nil {
 		return err
 	}
@@ -243,7 +306,7 @@ func VerifyPackageDir(dir string, public ed25519.PublicKey) (*SignedPackage, err
 	}
 	var pkg SignedPackage
 	if json.Unmarshal(signed.Payload, &pkg) != nil || !ReleaseVersion.MatchString(pkg.Version) ||
-		!validPackageTarget(pkg.Arch, pkg.Libc) || len(pkg.Files) == 0 {
+		!validPackageTarget(pkg.Arch, pkg.Variant, pkg.Libc) || len(pkg.Files) == 0 {
 		return nil, fmt.Errorf("安装包签名内容无效")
 	}
 	for rel, entry := range pkg.Files {
@@ -297,8 +360,8 @@ func VerifyPackageDir(dir string, public ed25519.PublicKey) (*SignedPackage, err
 func ReleaseSigningCommand(command string, args []string) error {
 	if (command == "update-public-key" && len(args) != 1) ||
 		(command == "sign-update" && len(args) != 3) ||
-		(command == "sign-package" && len(args) != 5) {
-		return fmt.Errorf("usage: update-public-key KEY | sign-update KEY DIST VERSION | sign-package KEY PKG_DIR VERSION ARCH LIBC")
+		(command == "sign-package" && len(args) != 5 && len(args) != 6) {
+		return fmt.Errorf("usage: update-public-key KEY | sign-update KEY DIST VERSION | sign-package KEY PKG_DIR VERSION ARCH LIBC [VARIANT]")
 	}
 	key, err := ReadReleaseKey(args[0])
 	if err != nil {
@@ -311,7 +374,11 @@ func ReleaseSigningCommand(command string, args []string) error {
 	case "sign-update":
 		return SignUpdateRelease(args[1], args[2], key)
 	case "sign-package":
-		return SignPackageDir(args[1], args[2], args[3], args[4], key)
+		variant := ""
+		if len(args) == 6 {
+			variant = args[5]
+		}
+		return SignPackageDirWithVariant(args[1], args[2], args[3], variant, args[4], key)
 	default:
 		return fmt.Errorf("unknown signing command %s", command)
 	}

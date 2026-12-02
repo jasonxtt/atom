@@ -150,4 +150,7 @@ var (
 // Manifest is the package manifest.json metadata.
 type Manifest struct {
 	Version string `json:"version"`
+	Arch    string `json:"arch,omitempty"`
+	Variant string `json:"variant,omitempty"`
+	Libc    string `json:"libc,omitempty"`
 }

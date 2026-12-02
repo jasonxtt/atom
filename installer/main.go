@@ -231,8 +231,9 @@ func cmdUpgrade(args []string) int {
 		fmt.Fprintln(os.Stderr, "没有已完成的安装；先安装")
 		return 1
 	}
+	curVariant := core.InstalledVariant(ins.Paths)
 	switch c := core.CompareVersions(ins.Version, st.Version); {
-	case c == 0 && !*force:
+	case c == 0 && !*force && !(ins.Variant == "v3" && curVariant != "v3"):
 		fmt.Printf("已经是 %s\n", st.Version)
 		if ins.Paths.Init().IsActive(platform.MaintenanceUnitName) != "active" {
 			if err := ins.Paths.EnableMaintenance(platform.StdoutLogger{}); err != nil {
@@ -245,7 +246,11 @@ func cmdUpgrade(args []string) int {
 		fmt.Fprintf(os.Stderr, "包的版本 %s 比已装的 %s 旧；要降级请加 --force\n", ins.Version, st.Version)
 		return 1
 	}
-	fmt.Printf("升级 %s → %s\n", st.Version, ins.Version)
+	if ins.Variant != "" {
+		fmt.Printf("升级 %s → %s (%s)\n", st.Version, ins.Version, ins.Variant)
+	} else {
+		fmt.Printf("升级 %s → %s\n", st.Version, ins.Version)
+	}
 	err = ins.Upgrade(st, platform.StdoutLogger{})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "升级失败：", err)

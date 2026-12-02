@@ -20,6 +20,7 @@ type Installer struct {
 	Paths         platform.Paths
 	PkgDir        string // the unpacked package
 	Version       string
+	Variant       string // "", "v3"
 	InstallerPort int
 	Reconfigure   bool // the wizard runs on an installed machine (reconfigure.go)
 	// PanelTemp (container): the wizard listens on the port the panel is to have, so the installation runs
@@ -1059,8 +1060,11 @@ func NewInstaller(p platform.Paths, pkg string) (*Installer, error) {
 	}
 	ins := &Installer{Paths: p, PkgDir: pkg, Version: platform.Version}
 	var m platform.Manifest
-	if err := platform.ReadJSON(filepath.Join(pkg, "manifest.json"), &m); err == nil && m.Version != "" {
-		ins.Version = m.Version
+	if err := platform.ReadJSON(filepath.Join(pkg, "manifest.json"), &m); err == nil {
+		if m.Version != "" {
+			ins.Version = m.Version
+		}
+		ins.Variant = m.Variant
 	}
 	return ins, nil
 }

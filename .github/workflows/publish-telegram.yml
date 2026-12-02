@@ -1,6 +1,6 @@
 name: Publish to Telegram
 
-# Publishes the 4 Linux packages and 2 RouterOS/Docker container tars of a GitHub Release
+# Publishes the 6 Linux packages and 2 RouterOS/Docker container tars of a GitHub Release
 # to the Atom Telegram channel using MTProto (Telethon + Bot Token, up to 2 GB per file).
 # Normally invoked by docker.yml after container tars are uploaded to the Release;
 # can also be run manually via workflow_dispatch (including dry_run).
@@ -84,8 +84,10 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
             --pattern SHA256SUMS \
             --pattern "atom-$VERSION-linux-amd64.tar.gz" \
+            --pattern "atom-$VERSION-linux-amd64-v3.tar.gz" \
             --pattern "atom-$VERSION-linux-arm64.tar.gz" \
             --pattern "atom-$VERSION-linux-amd64-musl.tar.gz" \
+            --pattern "atom-$VERSION-linux-amd64-v3-musl.tar.gz" \
             --pattern "atom-$VERSION-linux-arm64-musl.tar.gz" \
             --pattern "atom-$VERSION-container-amd64.tar" \
             --pattern "atom-$VERSION-container-amd64.tar.sha256" \
@@ -94,8 +96,8 @@ jobs:
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
           (
             cd dist
-            grep -E " atom-$VERSION-linux-(amd64|arm64|amd64-musl|arm64-musl)\.tar\.gz$" SHA256SUMS > SHA256SUMS.linux
-            test "$(wc -l < SHA256SUMS.linux)" = 4
+            grep -E " atom-$VERSION-linux-(amd64|amd64-v3|arm64|amd64-musl|amd64-v3-musl|arm64-musl)\.tar\.gz$" SHA256SUMS > SHA256SUMS.linux
+            test "$(wc -l < SHA256SUMS.linux)" = 6
             sha256sum -c SHA256SUMS.linux
             for arch in amd64 arm64; do
               sha256sum -c "atom-$VERSION-container-$arch.tar.sha256"

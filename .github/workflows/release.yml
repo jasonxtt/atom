@@ -1,8 +1,8 @@
 name: Release
 
 # Builds all Atom components in GitHub Actions (atomdns + WebUI, sing-box with naive/cronet
-# for all 4 targets, mihomo, atom-installer), runs build-package.sh to assemble and verify
-# the 4 release packages, install.sh, SHA256SUMS, and signs atom-update-manifest.json.
+# for all 6 targets, mihomo, atom-installer), runs build-package.sh to assemble and verify
+# the 6 release packages, install.sh, SHA256SUMS, and signs atom-update-manifest.json.
 #
 # Required repository secret:
 #   SUBMODULES_TOKEN          Fine-grained PAT (Contents: Read-only) for atom, atom-core, sing-box, mihomo
@@ -137,11 +137,11 @@ jobs:
           sudo apt-get install -y jq qemu-user-static binutils-multiarch libc6-arm64-cross
           pip install ziglang cargo-zigbuild
 
-      - name: Build atomdns (4 variants) and WebUI
+      - name: Build atomdns (6 variants) and WebUI
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          VARIANTS="amd64 amd64-musl arm64 arm64-gnu" atomdns/scripts/build-rust-release.sh "$TAG" out-atomdns
+          VARIANTS="amd64 amd64-v3 amd64-musl amd64-v3-musl arm64 arm64-gnu" atomdns/scripts/build-rust-release.sh "$TAG" out-atomdns
 
       - name: Verify atomdns artifacts
         working-directory: out-atomdns
@@ -149,12 +149,12 @@ jobs:
           set -euo pipefail
           ls -lh
           tar -tzf atom-webui.tar.gz | head -n 20
-          for variant in amd64 amd64-musl arm64 arm64-gnu; do
+          for variant in amd64 amd64-v3 amd64-musl amd64-v3-musl arm64 arm64-gnu; do
             mkdir "verify-${variant}"
             tar -xzf "atomdns-linux-${variant}.tar.gz" -C "verify-${variant}"
             file "verify-${variant}/atomdns"
             case "${variant}" in
-              amd64|arm64-gnu)
+              amd64|amd64-v3|arm64-gnu)
                 need="$(objdump -T "verify-${variant}/atomdns" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)"
                 echo "${variant} needs ${need}"
                 [ "$(printf '%s\nGLIBC_2.35\n' "${need}" | sort -V | tail -n 1)" = "GLIBC_2.35" ]
@@ -182,7 +182,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [amd64, arm64, amd64-musl, arm64-musl]
+        target: [amd64, amd64-v3, arm64, amd64-musl, amd64-v3-musl, arm64-musl]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -260,7 +260,7 @@ jobs:
           git -C sing-box describe --tags >/dev/null 2>&1 || git -C sing-box fetch --tags
           git -C mihomo describe --tags >/dev/null 2>&1 || git -C mihomo fetch --tags
           want_commit="$(git -C sing-box rev-parse HEAD)"
-          for t in amd64 arm64 amd64-musl arm64-musl; do
+          for t in amd64 amd64-v3 arm64 amd64-musl amd64-v3-musl arm64-musl; do
             test -f "sing-box-bin/sing-box-$t"
             got_commit="$(cat "sing-box-bin/sing-box-commit-$t")"
             if [ "$got_commit" != "$want_commit" ]; then
@@ -302,20 +302,26 @@ jobs:
           set -euo pipefail
           ls -lh dist
           (cd dist && sha256sum -c SHA256SUMS)
-          mkdir -p verify
-          tar -xzf "dist/atom-$VERSION-linux-amd64.tar.gz" -C verify
-          pkg="verify/atom-$VERSION"
-          cat "$pkg/manifest.json"
-          jq -e '.["sing-box"].naive == true' "$pkg/manifest.json" >/dev/null
-          "$pkg/bin/atom-installer" version
-          "$pkg/bin/atomdns" version
-          "$pkg/bin/sing-box" version | tee /dev/stderr | grep -q 'with_naive_outbound'
-          "$pkg/bin/mihomo" -v
-          test -x "$pkg/install.sh"
-          bash -n "$pkg/install.sh"
-          if [ -f dist/atom-update-manifest.json ]; then
-            test -f "$pkg/package-signature.json"
-          fi
+          for suffix in amd64 amd64-v3; do
+            rm -rf verify
+            mkdir -p verify
+            tar -xzf "dist/atom-$VERSION-linux-$suffix.tar.gz" -C verify
+            pkg="verify/atom-$VERSION"
+            cat "$pkg/manifest.json"
+            jq -e '.["sing-box"].naive == true' "$pkg/manifest.json" >/dev/null
+            if [ "$suffix" = "amd64-v3" ]; then
+              jq -e '.variant == "v3"' "$pkg/manifest.json" >/dev/null
+            fi
+            "$pkg/bin/atom-installer" version
+            "$pkg/bin/atomdns" version
+            "$pkg/bin/sing-box" version | tee /dev/stderr | grep -q 'with_naive_outbound'
+            "$pkg/bin/mihomo" -v
+            test -x "$pkg/install.sh"
+            bash -n "$pkg/install.sh"
+            if [ -f dist/atom-update-manifest.json ]; then
+              test -f "$pkg/package-signature.json"
+            fi
+          done
           rm -rf verify
 
       - uses: actions/upload-artifact@v7
