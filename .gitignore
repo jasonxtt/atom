@@ -1,3 +1,6 @@
 .DS_Store
+/AGENTS.md
+/docs-local/
+/docs/*.md
 /installer/dist/
 /installer/atom-installer

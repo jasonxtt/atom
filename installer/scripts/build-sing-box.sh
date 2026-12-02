@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Builds the six sing-box binaries with the naive outbound (cgo, statically linked against cronet) for the atom
-# packages. Run it on the Linux build host (vm92), not on the Mac: cronet needs the Chromium clang toolchain and the
+# packages. Run it on a Linux build host, not on macOS: cronet needs the Chromium clang toolchain and the
 # Debian/OpenWrt sysroots that cronet-go downloads, roughly 3-4 GB per target and architecture.
 #
 #   installer/scripts/build-sing-box.sh --sing-box-dir DIR --out DIR [--work DIR] [--version STR] [--targets LIST]
 #
 # DIR is a sing-box checkout at the commit pinned by the atom repository (a plain checkout, git bundle or rsync copy
-# is fine). A `go` of 1.25 or newer must be on PATH (vm92's system Go is older: unpack a newer one under --work).
+# is fine). A `go` of 1.25 or newer must be on PATH (if the system Go is older, unpack a newer one under --work).
 # --work   keeps the cronet-go checkout, the downloaded toolchains and the Go caches (default $HOME/atom-build/naive).
 # --targets  any of amd64 amd64-v3 arm64 amd64-musl amd64-v3-musl arm64-musl (default: all six). glibc builds link
 #            against the Debian bullseye sysroot (glibc 2.31); musl builds use the OpenWrt sysroot and add with_musl.

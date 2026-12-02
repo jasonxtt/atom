@@ -1,10 +1,8 @@
 # atom 安装器
 
-设计见 [../docs/design.md](../docs/design.md) 第 9.2 节，nft 规则见 [../docs/deploy-nft.md](../docs/deploy-nft.md)。
-
 ## 用户怎么装
 
-支持 Debian 12+ / Ubuntu 22.04+（systemd）和 Alpine 3.19+（OpenRC），x86_64 或 aarch64，不支持 Docker/LXC 容器（容器版见 [../docs/container.md](../docs/container.md)）。脚本按架构和系统选包。
+支持 Debian 12+ / Ubuntu 22.04+（systemd）和 Alpine 3.19+（OpenRC），x86_64（支持 `amd64-v3` 自动识别并回退 `amd64`）或 aarch64，物理机、虚拟机或 LXC 容器（Docker / RouterOS 请改用容器镜像，见 [../docs/guide/container.md](../docs/guide/container.md)）。脚本按架构、CPU 特性和系统自动选包。
 
 ```bash
 curl -fsSL <install.sh 的地址> | sudo bash
@@ -82,16 +80,16 @@ DIR 里是 atomdns 的发布产物 `atomdns-linux-<变体>.tar.gz` 和 `atom-web
 
 ### sing-box 的 naive 出站
 
-naive 依赖 cronet，要用 cgo 静态链接，只能在 Linux 构建机（vm92，`/root/atom-build/naive`）上用 cronet-go 下载的 Chromium 工具链编。Mac 上直接交叉编译（不给 `--sing-box-bin`）得到的 sing-box 不含 naive，只适合开发。
+naive 依赖 cronet，要用 cgo 静态链接，需要在 Linux 构建机上用 cronet-go 下载的 Chromium 工具链编。直接交叉编译（不给 `--sing-box-bin`）得到的 sing-box 不含 naive，只适合开发。
 
 ```bash
-# 在 vm92 上；源码目录是父仓库固定的 sing-box 提交（git bundle 或 rsync 过去），go 需要 1.25 以上
-installer/scripts/build-sing-box.sh --sing-box-dir /root/atom-build/naive/sing-box --out /root/atom-build/naive/out
-# 回到 Mac，把 out 目录拷过来，打包时指定
-scripts/build-package.sh --version 0.1.0 --atomdns-dir DIR --sing-box-bin /Users/tom/nas/u.2/mac-use/atom/sing-box-bin
+# 在 Linux 构建机上；源码目录是父仓库固定的 sing-box 提交，go 需要 1.25 以上
+installer/scripts/build-sing-box.sh --sing-box-dir /path/to/sing-box --out /path/to/sing-box-bin
+# 打包时指定
+scripts/build-package.sh --version 0.1.0 --atomdns-dir DIR --sing-box-bin /path/to/sing-box-bin
 ```
 
-`out` 里有 `sing-box-{amd64,arm64,amd64-musl,arm64-musl}` 和记录源码提交的 `sing-box-commit`；提交和 `--sing-box-dir` 不一致时打包会拒绝。glibc 版链接 Debian bullseye sysroot（glibc 2.31），musl 版用 OpenWrt sysroot 并带 `with_musl` 标签。`manifest.json` 的 `sing-box.naive` 表示这个 sing-box 是否带 naive。首次运行要下载 Chromium 工具链和 sysroot（每个目标约几个 GB），之后复用 `--work` 目录。
+`out` 里有 `sing-box-{amd64,amd64-v3,arm64,amd64-musl,amd64-v3-musl,arm64-musl}` 和记录源码提交的 `sing-box-commit`；提交和 `--sing-box-dir` 不一致时打包会拒绝。glibc 版链接 Debian bullseye sysroot（glibc 2.31），musl 版用 OpenWrt sysroot 并带 `with_musl` 标签。`manifest.json` 的 `sing-box.naive` 表示这个 sing-box 是否带 naive。首次运行要下载 Chromium 工具链和 sysroot（每个目标约几个 GB），之后复用 `--work` 目录。
 
 
 ## 发布支持在线升级的版本

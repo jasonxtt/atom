@@ -55,7 +55,7 @@ docker compose pull && docker compose up -d
 
 ## RouterOS
 
-每个版本的 [Release](https://github.com/jasonxtt/atom/releases) 附带 `atom-<版本>-container-{amd64,arm64}.tar`，用 `/container add file=...` 导入。接法见 [docs/container.md 第 7.2 节](https://github.com/jasonxtt/atom/blob/main/docs/container.md#72-routeros-container-定)。
+每个版本的 [Release](https://github.com/jasonxtt/atom/releases) 附带 `atom-<版本>-container-{amd64,arm64}.tar`，用 `/container add file=...` 导入。接法见 [容器版部署指南](https://github.com/jasonxtt/atom/blob/main/docs/guide/container.md#routeros-container)。
 
 ## 限制
 

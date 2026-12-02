@@ -47,7 +47,7 @@ client DNS ──> atomdns checks the rule table
 client traffic ──> nft transparent proxy ──> sing-box or mihomo ──> node / direct
 ```
 
-Each FakeIP answer carries the chosen group to the proxy core in an EDNS0 option. When the connection arrives, the core maps the FakeIP back to the name and uses that binding directly, without running its own route rules. See the [core patch](docs/singbox-fakeip-outbound.md) (Chinese).
+Each FakeIP answer carries the chosen group to the proxy core in an EDNS0 option. When the connection arrives, the core maps the FakeIP back to the name and uses that binding directly, without running its own route rules.
 
 ## Quick start
 
@@ -68,7 +68,7 @@ Then, on your **main router**:
 
 Docker Hub: <https://hub.docker.com/r/jasonxtt/atom>
 
-atom also runs as a container (single-NIC side router): the image [`jasonxtt/atom`](https://hub.docker.com/r/jasonxtt/atom) for Docker with macvlan, or `atom-<version>-container-{amd64,arm64}.tar` from the Release for RouterOS. The container log shows the wizard's address and code. See section 7 of [docs/container.md](docs/container.md) (Chinese) for the compose file and the RouterOS setup.
+atom also runs as a container (single-NIC side router): the image [`jasonxtt/atom`](https://hub.docker.com/r/jasonxtt/atom) for Docker with macvlan, or `atom-<version>-container-{amd64,arm64}.tar` from the Release for RouterOS. The container log shows the wizard's address and code. See [docs/guide/container.md](docs/guide/container.md) (Chinese) for the compose file and the RouterOS setup.
 
 ## Repositories
 
@@ -78,8 +78,6 @@ atom also runs as a container (single-NIC side router): the image [`jasonxtt/ato
 | [jasonxtt/atom-core](https://github.com/jasonxtt/atom-core) (`atomdns/`) | atom branch of AtomDNS: DNS, rule table, nodes and groups, core config, management API, web UI |
 | [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box) (`sing-box/`) | sing-box v1.14.4 with the FakeIP outbound binding patch |
 | [jasonxtt/mihomo](https://github.com/jasonxtt/mihomo) (`mihomo/`) | mihomo v1.19.34 with the same patch |
-
-Building from source: see [docs/development.md](docs/development.md) (Chinese).
 
 ## License
 

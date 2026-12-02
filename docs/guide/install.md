@@ -6,7 +6,7 @@
 |---|---|
 | 系统 | Debian 12+、Ubuntu 22.04+（systemd），或 Alpine 3.19+（OpenRC） |
 | 架构 | x86_64 或 aarch64 |
-| 形态 | 物理机、虚拟机或 LXC 容器（支持 PVE 非特权 LXC，单/双网卡均可用）。Docker / RouterOS 请使用 [容器版](../container.md) |
+| 形态 | 物理机、虚拟机或 LXC 容器（支持 PVE 非特权 LXC，单/双网卡均可用）。Docker / RouterOS 请使用 [容器版](container.md) |
 | 网卡 | 单网卡旁路由要一张网卡，双网卡网关要两张（LAN 和 WAN） |
 | 权限 | root |
 
