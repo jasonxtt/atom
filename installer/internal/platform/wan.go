@@ -2,11 +2,13 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -107,6 +109,10 @@ func ReadProxyNftConfig(p Paths, backend string) (ProxyNftConfig, error) {
 			MixedPort  uint16 `json:"mixed-port"`
 			RedirPort  uint16 `json:"redir-port"`
 			TProxyPort uint16 `json:"tproxy-port"`
+			Listeners  []struct {
+				Type string          `json:"type"`
+				Port json.RawMessage `json:"port"`
+			} `json:"listeners"`
 		}
 		if err := ReadJSON(filepath.Join(p.Data(), "mihomo", "config.yaml"), &source); err != nil {
 			return config, err
@@ -116,10 +122,43 @@ func ReadProxyNftConfig(p Paths, backend string) (ProxyNftConfig, error) {
 			// The generated Mihomo listeners use both TCP and UDP.
 			config.Inbounds = append(config.Inbounds, ProxyInbound{Type: "mixed", Port: port})
 		}
+		for _, l := range source.Listeners {
+			for _, port := range parseMihomoPorts(l.Port) {
+				config.Inbounds = append(config.Inbounds, ProxyInbound{Type: "mixed", Port: port})
+			}
+		}
 		return config, nil
 	default:
 		return config, fmt.Errorf("未知代理内核 %q", backend)
 	}
+}
+
+func parseMihomoPorts(raw json.RawMessage) []uint16 {
+	if len(raw) == 0 {
+		return nil
+	}
+	var single uint16
+	if err := json.Unmarshal(raw, &single); err == nil {
+		if single > 0 {
+			return []uint16{single}
+		}
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return nil
+	}
+	var ports []uint16
+	for _, part := range strings.Split(text, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if n, err := strconv.ParseUint(part, 10, 16); err == nil && n > 0 {
+			ports = append(ports, uint16(n))
+		}
+	}
+	return ports
 }
 
 func (config ProxyNftConfig) appendFakeIP(batch *strings.Builder) error {

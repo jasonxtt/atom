@@ -516,7 +516,7 @@ func TestMihomoHookUsesItsCandidateBeforeBackendIsSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(p.Data(), "mihomo", "config.yaml")
-	value := []byte(`{"mixed-port":8123,"redir-port":7892,"tproxy-port":7893,"dns":{"fake-ip-range":"198.18.0.0/16"}}`)
+	value := []byte(`{"mixed-port":8123,"redir-port":7892,"tproxy-port":7893,"listeners":[{"name":"atom-mixed-10808","type":"mixed","listen":"0.0.0.0","port":10808,"udp":true,"proxy":"g-default"},{"name":"atom-mixed-10809","type":"mixed","listen":"0.0.0.0","port":"10809","udp":true,"proxy":"DIRECT"}],"dns":{"fake-ip-range":"198.18.0.0/16"}}`)
 	if err := platform.WriteFileAtomic(path, value, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +527,17 @@ func TestMihomoHookUsesItsCandidateBeforeBackendIsSaved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"output_fakeip4 { 198.18.0.0/16 }", "tcp_proxy_ports { 8123 }", "udp_proxy_ports { 8123 }", "udp_proxy_ports { 7892 }", "tcp_proxy_ports { 7893 }"} {
+	for _, want := range []string{
+		"output_fakeip4 { 198.18.0.0/16 }",
+		"tcp_proxy_ports { 8123 }",
+		"udp_proxy_ports { 8123 }",
+		"udp_proxy_ports { 7892 }",
+		"tcp_proxy_ports { 7893 }",
+		"tcp_proxy_ports { 10808 }",
+		"udp_proxy_ports { 10808 }",
+		"tcp_proxy_ports { 10809 }",
+		"udp_proxy_ports { 10809 }",
+	} {
 		if !strings.Contains(string(batch), want) {
 			t.Errorf("missing %q in %s", want, batch)
 		}

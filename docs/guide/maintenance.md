@@ -36,6 +36,10 @@ sudo bash atom-<版本>/install.sh --force
 
 升级会覆盖程序和自带的配置模板，保留规则、节点、节点组、订阅、DNS 上游、面板设置和缓存。每次升级前都会备份到 `/opt/atom/backup/`，保留最近 3 份。
 
+### 降级到不支持 Mixed 入站规则的旧版本
+
+若当前配置了 **Mixed 入站直出规则**（`match.mixed_inbound`），降级到更早版本之前，请先在「设置 → 系统」导出一份配置备份，然后在「规则」页将所有 Mixed 入站规则**删除**并保存（仅停用仍会在 `webinfo/atom_rules.json` 中保留 `mixed_inbound` 字段，旧版 AtomDNS 会因未知字段拒绝加载，旧版 sing-box 也会拒绝 `route.atom_fakeip_inbounds`）。
+
 ### 降级到 v0.4.1 的兼容性说明
 
 若在规则的客户端 IP 或目标 IP 条件中使用了 `起始IP-结束IP` 范围写法，降级到 v0.4.1 之前请先将其改为单个 IP 或 CIDR 并保存（未使用的规则不受影响；「污染域名识别」开关在旧版本中会被忽略）。清理后可用固定版本的脚本降级到 v0.4.1：
