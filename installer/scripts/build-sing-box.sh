@@ -58,6 +58,8 @@ if [ "$(git -C "$CRONET" rev-parse HEAD 2>/dev/null || true)" != "$CRONET_VERSIO
   git -C "$CRONET" checkout -q FETCH_HEAD
   git -C "$CRONET" submodule update --init --recursive --depth=1
 fi
+# downloads.openwrt.org goes down at times; archive.openwrt.org is OpenWrt's own copy of the same releases
+sed -i 's#https://downloads.openwrt.org/#https://archive.openwrt.org/#' "$CRONET/naiveproxy/src/get-openwrt.sh"
 # the Debian sysroot download verifies packages with this keyring; build.yml regenerates it the same way
 if [ ! -f "$WORK/.keyring-ok" ]; then
   command -v gpgv >/dev/null || { echo "gpgv is required (apt-get install gpgv)" >&2; exit 2; }
