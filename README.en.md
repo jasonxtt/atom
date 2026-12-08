@@ -57,16 +57,40 @@ A Debian 12+, Ubuntu 22.04+ or Alpine 3.19+ machine (x86_64 or aarch64, bare met
 curl -fsSL https://github.com/jasonxtt/atom/releases/latest/download/install.sh | sudo bash
 ```
 
-The script downloads and verifies the package, then starts a web wizard and prints its address and a 6-digit code. Open it in a browser and pick the topology, the proxy core, DNS and nodes. When the install finishes, the wizard takes you to the panel. On Alpine, run `apk add bash curl` first and use `bash` instead of `sudo bash`.
+The script downloads and verifies the package, then starts a web wizard and prints its address and a 6-digit code. Open it in a browser and pick the topology, the proxy core, DNS and nodes. When the install finishes, the wizard takes you to the panel. If GitHub is unreachable, the script falls back to a mirror. On Alpine, run `apk add bash curl` first and use `bash` instead of `sudo bash`.
 
 Then, on your **main router**:
 
 1. Route the FakeIP range (default `198.18.0.0/15`) and any ranges you want proxied to atom's LAN IP.
 2. Set the clients' DNS server to atom's LAN IP, usually in the router's DHCP settings.
 
+For the two topologies (single-NIC side router and dual-NIC gateway), see [Install and connect](docs/guide/install.md).
+
 ### Docker and RouterOS
 
 atom also runs as a container (single-NIC side router). Download `atom-<version>-container-{amd64,arm64}.tar` from the [Atom release channel](https://t.me/+G8jNQeGFNgE3YzZk) on Telegram: import it directly on RouterOS, or run `docker load -i <file>` first for Docker with macvlan. The container log shows the wizard's address and code. See [docs/guide/container.md](docs/guide/container.md) (Chinese) for the compose file and the RouterOS setup.
+
+## Panel
+
+| Overview | Node groups |
+|---|---|
+| ![Overview](docs/assets/screenshots/overview.png) | ![Node groups](docs/assets/screenshots/groups.png) |
+| **Nodes** | **Connections** |
+| ![Nodes](docs/assets/screenshots/nodes.jpg) | ![Connections](docs/assets/screenshots/connections.jpg) |
+| **DNS** | **Settings** |
+| ![DNS](docs/assets/screenshots/dns.jpg) | ![Settings](docs/assets/screenshots/settings.png) |
+
+## Guides (Chinese)
+
+| Guide | Contents |
+|---|---|
+| [Install and connect](docs/guide/install.md) | Requirements, the install wizard, the two topologies, main router setup |
+| [Rules](docs/guide/rules.md) | Ways to create rules, conditions and actions, client strategies, mixed inbound rules, rulesets, when changes take effect |
+| [DNS and domain learning](docs/guide/dns.md) | How a query is decided, polluted domain detection, domain learning and expiry, refresh, cache, upstream groups, statistics |
+| [Nodes, groups and subscriptions](docs/guide/proxy.md) | Importing nodes, group types, quick groups by region or service, the Final group, mihomo subscriptions, switching cores, the DNS for node names |
+| [Container](docs/guide/container.md) | Docker and RouterOS deployment, upgrades and limits |
+| [Upgrade and maintenance](docs/guide/maintenance.md) | Panel upgrades, changing the network, uninstall, recovery, file locations |
+| [FAQ](docs/guide/faq.md) | Devices that bypass the proxy, rule changes not taking effect, DoH and IPv6 |
 
 ## Repositories
 
@@ -76,6 +100,10 @@ atom also runs as a container (single-NIC side router). Download `atom-<version>
 | [jasonxtt/atom-core](https://github.com/jasonxtt/atom-core) (`atomdns/`) | atom branch of AtomDNS: DNS, rule table, nodes and groups, core config, management API, web UI |
 | [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box) (`sing-box/`) | sing-box v1.14.4 with the FakeIP outbound binding patch |
 | [jasonxtt/mihomo](https://github.com/jasonxtt/mihomo) (`mihomo/`) | mihomo v1.19.34 with the same patch |
+
+## Acknowledgements
+
+atom is built on [AtomDNS](https://github.com/jasonxtt/atomdns), [MosDNS](https://github.com/IrineSistiana/mosdns) (and the split-routing setup of [yyysuo/mosdns](https://github.com/yyysuo/mosdns)), [sing-box](https://github.com/SagerNet/sing-box), [mihomo](https://github.com/MetaCubeX/mihomo), [meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) and [sing-geosite](https://github.com/nekolsd/sing-geosite).
 
 ## License
 
