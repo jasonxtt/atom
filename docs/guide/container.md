@@ -3,16 +3,22 @@
 Atom 容器版以单网卡旁路由形态运行，内置 AtomDNS、sing-box 与 mihomo，支持 `linux/amd64` 和 `linux/arm64`。
 
 - 数据目录：`/opt/atom/data`（所有规则、节点、订阅和设置均持久化在此目录）
-- 镜像来源：Docker Hub `jasonxtt/atom`（标签 `latest`、`<版本>`、`v<版本>`）或 [GitHub Release](https://github.com/jasonxtt/atom/releases) 中的离线容器包 `atom-<版本>-container-{amd64,arm64}.tar`
+- 镜像来源：[Atom 发布频道](https://t.me/+G8jNQeGFNgE3YzZk)（Telegram）中的离线容器包 `atom-<版本>-container-{amd64,arm64}.tar`
 
 ---
 
 ## Docker（macvlan）
 
+先导入离线容器包，导入后的镜像名为 `jasonxtt/atom:<版本>-<架构>`（如 `jasonxtt/atom:0.5.3-amd64`）：
+
+```bash
+docker load -i atom-<版本>-container-amd64.tar
+```
+
 ```yaml
 services:
   atom:
-    image: jasonxtt/atom:latest
+    image: jasonxtt/atom:<版本>-amd64          # 与上一步导入的镜像名一致
     container_name: atom
     restart: unless-stopped
     cap_add: [NET_ADMIN]
@@ -32,7 +38,7 @@ networks:
       config: [{subnet: 192.168.1.0/24, gateway: 192.168.1.1}]
 ```
 
-按实际环境修改 `parent`（宿主机网卡名）、局域网网段、网关和容器 IP 后启动：
+按实际环境修改镜像标签、`parent`（宿主机网卡名）、局域网网段、网关和容器 IP 后启动：
 
 ```bash
 docker compose up -d
@@ -43,8 +49,6 @@ docker logs atom    # 查看安装向导地址和 6 位安装码
 
 1. 添加静态路由：将 FakeIP 网段（默认 `198.18.0.0/15`）指向容器 IP。
 2. 将客户端的 DNS 服务器设为容器 IP（通常在主路由 DHCP 设置中修改）。
-
-> 如无法直连 Docker Hub，也可从 Release 下载 `atom-<版本>-container-{amd64,arm64}.tar` 后执行 `docker load -i <文件名>` 导入镜像。
 
 ---
 
@@ -90,9 +94,9 @@ docker logs atom    # 查看安装向导地址和 6 位安装码
 
 ## 升级与重新配置
 
-- **Docker 升级**：
+- **Docker 升级**：从频道下载新版 `.tar` 并 `docker load -i` 导入，把 compose 里的 `image` 改成新版本标签后执行：
   ```bash
-  docker compose pull && docker compose up -d
+  docker compose up -d
   ```
 - **RouterOS 升级**：停止并删除旧容器（保留数据目录 `/sata1/atom-data`），用新版 `.tar` 重新 `/container add` 并挂载同一数据目录后启动。
 - 新版本容器启动时会自动备份并迁移配置数据；若迁移失败会自动恢复原数据并退出。不支持直接用旧版本镜像回退覆盖新版本数据。

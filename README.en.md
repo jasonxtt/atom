@@ -66,9 +66,7 @@ Then, on your **main router**:
 
 ### Docker and RouterOS
 
-Docker Hub: <https://hub.docker.com/r/jasonxtt/atom>
-
-atom also runs as a container (single-NIC side router): the image [`jasonxtt/atom`](https://hub.docker.com/r/jasonxtt/atom) for Docker with macvlan, or `atom-<version>-container-{amd64,arm64}.tar` from the Release for RouterOS. The container log shows the wizard's address and code. See [docs/guide/container.md](docs/guide/container.md) (Chinese) for the compose file and the RouterOS setup.
+atom also runs as a container (single-NIC side router). Download `atom-<version>-container-{amd64,arm64}.tar` from the [Atom release channel](https://t.me/+G8jNQeGFNgE3YzZk) on Telegram: import it directly on RouterOS, or run `docker load -i <file>` first for Docker with macvlan. The container log shows the wizard's address and code. See [docs/guide/container.md](docs/guide/container.md) (Chinese) for the compose file and the RouterOS setup.
 
 ## Repositories
 
