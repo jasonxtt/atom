@@ -237,11 +237,13 @@ func (ins *Installer) BackupItems() []BackupItem {
 		{path: filepath.Join(p.Data(), "config_custom.yaml"), name: "data/config_custom.yaml", file: true},
 		{path: filepath.Join(p.Data(), "mihomo", "config.yaml"), name: "data/mihomo/config.yaml", file: true, mode: 0o600},
 		{path: filepath.Join(p.Data(), "sing-box", "config.json"), name: "data/sing-box/config.json", file: true, mode: 0o600},
+		{path: filepath.Join(p.Data(), platform.Ref1ndKernel, "config.json"), name: "data/sing-box-ref1nd/config.json", file: true, mode: 0o600},
 		{path: filepath.Join(p.Data(), "rule", "atom_catalog.json"), name: "data/rule/atom_catalog.json", file: true},
 		{path: filepath.Join(p.Data(), "webinfo", "atom_auth.json"), name: "data/webinfo/atom_auth.json", file: true, mode: 0o600}, // the panel login: a failed reconfigure puts it back
 		{path: p.DNSUnit(), name: "units/" + filepath.Base(p.DNSUnit()), file: true, mode: p.UnitMode()},
 		{path: p.MihomoUnit(), name: "units/" + filepath.Base(p.MihomoUnit()), file: true, mode: p.UnitMode()},
 		{path: p.SingBoxUnit(), name: "units/" + filepath.Base(p.SingBoxUnit()), file: true, mode: p.UnitMode()},
+		{path: p.Ref1ndUnit(), name: "units/" + filepath.Base(p.Ref1ndUnit()), file: true, mode: p.UnitMode()},
 		{path: p.UnitFile(platform.MaintenanceUnitName), name: "units/" + filepath.Base(p.UnitFile(platform.MaintenanceUnitName)), file: true, mode: p.UnitMode()},
 	}
 	if p.OpenRC {

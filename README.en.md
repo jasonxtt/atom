@@ -31,7 +31,7 @@ In the usual DNS-plus-proxy setup, DNS decides domestic or foreign once, then th
 - **One decision point.** For every domain, the DNS rule table decides: direct, a node group, or block. The proxy core follows that decision and never routes a second time.
 - **One rule table.** Ordered, first match wins, drag to reorder. Domains no rule matches fall through to the built-in domestic/foreign split (geosite, geoip and learned domains).
 - **One panel.** Nodes, groups, rules, connections, DNS upstreams and system settings in one web UI, no YAML.
-- **Two proxy cores.** Switch between sing-box and mihomo in the panel. With mihomo you also get provider subscriptions and fallback / load-balance groups.
+- **Three proxy cores.** Switch between sing-box, sing-box (reF1nd) and mihomo in the panel. With sing-box (reF1nd) or mihomo you also get provider subscriptions and fallback / load-balance groups.
 - **Proxied names never reach the domestic resolver.** A domain that hits a proxy rule gets a FakeIP right away and is resolved remotely by the node.
 - **Install, upgrade and roll back from the browser.** One command starts a web wizard. Upgrades are signed, checked, and restored automatically when the new version fails its self-test.
 
@@ -44,7 +44,7 @@ client DNS ──> atomdns checks the rule table
                  ├─ block    → empty answer
                  └─ no match → domestic/foreign split → real IP, or FakeIP via Final
 
-client traffic ──> nft transparent proxy ──> sing-box or mihomo ──> node / direct
+client traffic ──> nft transparent proxy ──> sing-box, sing-box (reF1nd) or mihomo ──> node / direct
 ```
 
 Each FakeIP answer carries the chosen group to the proxy core in an EDNS0 option. When the connection arrives, the core maps the FakeIP back to the name and uses that binding directly, without running its own route rules.
@@ -96,9 +96,10 @@ atom also runs as a container (single-NIC side router). Download `atom-<version>
 
 | Repository | Contents |
 |---|---|
-| [jasonxtt/atom](https://github.com/jasonxtt/atom) (this one) | Installer, packaging, docs; pins the three below as submodules |
+| [jasonxtt/atom](https://github.com/jasonxtt/atom) (this one) | Installer, packaging, docs; pins the ones below as submodules |
 | [jasonxtt/atom-core](https://github.com/jasonxtt/atom-core) (`atomdns/`) | atom branch of AtomDNS: DNS, rule table, nodes and groups, core config, management API, web UI |
 | [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box) (`sing-box/`) | sing-box v1.14.4 with the FakeIP outbound binding patch |
+| [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box), branch `atom/ref1nd` (`sing-box-ref1nd/`) | [reF1nd/sing-box](https://github.com/reF1nd/sing-box) v1.14.9-reF1nd with the same patch |
 | [jasonxtt/mihomo](https://github.com/jasonxtt/mihomo) (`mihomo/`) | mihomo v1.19.34 with the same patch |
 
 ## Acknowledgements

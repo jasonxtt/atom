@@ -43,12 +43,12 @@ type serviceSpec struct {
 	Reload func() error
 }
 
-// containerSpecs are the three services, in the order they are started (the kernels before atomdns).
+// containerSpecs are the four services, in the order they are started (the kernels before atomdns).
 func containerSpecs(p platform.Paths) []serviceSpec {
 	specs := []serviceSpec{
-		{Name: "atom-sing-box"}, {Name: "atom-mihomo"}, {Name: "atom-dns"},
+		{Name: "atom-sing-box"}, {Name: "atom-mihomo"}, {Name: "atom-" + platform.Ref1ndKernel}, {Name: "atom-dns"},
 	}
-	for i, backend := range []string{"sing-box", "mihomo"} {
+	for i, backend := range []string{"sing-box", "mihomo", platform.Ref1ndKernel} {
 		dir := filepath.Join(p.Data(), backend)
 		config, work, cfgArg := "config.json", "run -D", "-c"
 		if backend == "mihomo" {
@@ -67,11 +67,12 @@ func containerSpecs(p platform.Paths) []serviceSpec {
 		}
 		specs[i].Reload = func() error { return platform.SyncNftFn(p, false, false, backend) }
 	}
-	specs[2].Bin = p.Bin("atomdns")
-	specs[2].Args = []string{"start", "-d", p.Data(), "-c", "config_custom.yaml"}
-	specs[2].Env = []string{"ATOM_MAINTENANCE_SOCKET=" + p.Run(platform.MaintenanceSocket)}
-	specs[2].Delay = 2 * time.Second
-	specs[2].Pre = func() error { return core.LoadContainerNetwork(p) }
+	dns := &specs[len(specs)-1]
+	dns.Bin = p.Bin("atomdns")
+	dns.Args = []string{"start", "-d", p.Data(), "-c", "config_custom.yaml"}
+	dns.Env = []string{"ATOM_MAINTENANCE_SOCKET=" + p.Run(platform.MaintenanceSocket)}
+	dns.Delay = 2 * time.Second
+	dns.Pre = func() error { return core.LoadContainerNetwork(p) }
 	return specs
 }
 

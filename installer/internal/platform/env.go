@@ -312,7 +312,8 @@ type Occupant struct {
 
 func IsOurUnit(unit string) bool {
 	unit = RcName(unit)
-	return unit == RcName(DNSUnitName) || unit == RcName(SingBoxUnitName) || unit == RcName(MihomoUnitName)
+	return unit == RcName(DNSUnitName) || unit == RcName(SingBoxUnitName) || unit == RcName(MihomoUnitName) ||
+		unit == RcName(Ref1ndUnitName)
 }
 
 // openrcServiceOf is the OpenRC service a process belongs to: the service whose pidfile (named in

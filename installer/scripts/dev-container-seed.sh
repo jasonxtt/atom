@@ -2,7 +2,7 @@
 # DEVELOPMENT ONLY. Until the wizard of the container version exists (docs/container.md, C2), this lays down what
 # the wizard would: a data directory for the container's volume, in the state of a finished single-NIC installation.
 #
-#   dev-container-seed.sh --package FILE|DIR --data DIR --lan IFACE [--port 80] [--backend sing-box|mihomo]
+#   dev-container-seed.sh --package FILE|DIR --data DIR --lan IFACE [--port 80] [--backend sing-box|sing-box-ref1nd|mihomo]
 #
 # --package  a package tar.gz of build-package.sh, or the unpacked directory (atom-<version>/)
 # --data     the directory that is mounted at /opt/atom/data (created; must be new or empty)
@@ -20,7 +20,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$PACKAGE" ] && [ -n "$DATA" ] && [ -n "$LAN" ] || { echo "--package, --data and --lan are required" >&2; exit 2; }
-[ "$BACKEND" = sing-box ] || [ "$BACKEND" = mihomo ] || { echo "--backend is sing-box or mihomo" >&2; exit 2; }
+case "$BACKEND" in sing-box|sing-box-ref1nd|mihomo) ;; *) echo "--backend is sing-box, sing-box-ref1nd or mihomo" >&2; exit 2 ;; esac
 [ -z "$(ls -A "$DATA" 2>/dev/null)" ] || { echo "$DATA is not empty" >&2; exit 2; }
 
 TMP="$(mktemp -d)"
@@ -35,7 +35,7 @@ cp -R "$PKG/config/." "$DATA/"
 tar -xzf "$PKG/atom-webui.tar.gz" -C "$DATA/ui/main"
 # the panel port, and the reload and stop commands of the kernels (what setReloadCommand writes for a container)
 sed -i.bak -E "/^api:/,/^[^ ]/ s|(http: *\")[^\"]*(\")|\10.0.0.0:$PORT\2|" "$DATA/config_custom.yaml"
-for k in sing-box mihomo; do
+for k in sing-box sing-box-ref1nd mihomo; do
   sed -i.bak -E \
     -e "s|\[systemctl, reload-or-restart, atom-$k.service\]|[$INSTALLER, svc, reload, atom-$k]|" \
     -e "s|\[systemctl, stop, atom-$k.service\]|[$INSTALLER, svc, stop, atom-$k]|" "$DATA/sub_config/atom_rules.yaml"
@@ -43,7 +43,7 @@ done
 rm -f "$DATA/config_custom.yaml.bak" "$DATA/sub_config/atom_rules.yaml.bak"
 grep -q "http: \"0.0.0.0:$PORT\"" "$DATA/config_custom.yaml" || { echo "could not set the panel port" >&2; exit 1; }
 ! grep -q systemctl "$DATA/sub_config/atom_rules.yaml" || { echo "atom_rules.yaml still calls systemctl" >&2; exit 1; }
-for k in sing-box mihomo; do
+for k in sing-box sing-box-ref1nd mihomo; do
   for a in reload stop; do
     [ "$(grep -c -E "^ +$a: \\[$INSTALLER, svc, $a, atom-$k\\]\$" "$DATA/sub_config/atom_rules.yaml")" = 1 ] || { echo "atom_rules.yaml has not got exactly one '$a' command for $k" >&2; exit 1; }
   done

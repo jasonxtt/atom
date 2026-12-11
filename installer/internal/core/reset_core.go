@@ -2,6 +2,7 @@ package core
 
 import (
 	"atom-installer/internal/platform"
+	"atom-installer/internal/release"
 	"context"
 	"fmt"
 	"os"
@@ -80,7 +81,7 @@ func PrepareResetPackage(p platform.Paths, ver string) (string, error) {
 		}
 		for _, name := range InstalledBinaries {
 			src := p.Bin(name)
-			if _, err := os.Stat(src); os.IsNotExist(err) && (name == "sing-box" || name == "mihomo") { // the wizard downloads it
+			if _, err := os.Stat(src); os.IsNotExist(err) && slices.Contains(release.Kernels, name) { // the wizard downloads it
 				continue
 			}
 			if err := platform.CopyFileAtomic(src, filepath.Join(dir, "bin", name), 0o755); err != nil {
@@ -102,7 +103,7 @@ func VerifyPurged(p platform.Paths) error {
 	}
 	left := []string{p.Data(), platform.DataMarker(p), p.State(), filepath.Join(p.Root, "bin"), p.Shipped(), p.Lib("")}
 	if p.UnitDir != "" {
-		left = append(left, p.UnitFile(platform.MaintenanceUnitName), p.DNSUnit(), p.SingBoxUnit(), p.MihomoUnit())
+		left = append(left, p.UnitFile(platform.MaintenanceUnitName), p.DNSUnit(), p.SingBoxUnit(), p.MihomoUnit(), p.Ref1ndUnit())
 	}
 	var found []string
 	for _, f := range left {

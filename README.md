@@ -29,7 +29,7 @@
 - **一个决策点**：每个域名走直连、走哪个节点组，还是屏蔽，都由 DNS 查规则表决定。代理核心按 DNS 的决定执行，不再自己判断。
 - **一套规则**：规则表从上往下匹配，第一条命中的生效，可以拖动排序。没有命中的域名交给内置的国内外判断（geosite、geoip 和域名学习）。
 - **一个面板**：节点、节点组、规则、连接、DNS 上游和系统设置都在同一个网页里，不用再去改 YAML。
-- **两种代理内核**：sing-box 和 mihomo 可以在面板里切换。用 mihomo 时支持机场订阅，以及 fallback、load-balance 这两种节点组。
+- **三种代理内核**：sing-box、sing-box (reF1nd) 和 mihomo 可以在面板里切换。用 sing-box (reF1nd) 或 mihomo 时支持机场订阅，以及 fallback、load-balance 这两种节点组。
 - **走代理的域名不经过国内 DNS**：命中代理规则的域名直接返回 FakeIP，由节点在远端解析，查询记录不会留在国内 DNS 上。
 - **装、升、退都在网页里完成**：一条命令启动网页向导。之后的升级、改网络、回滚都在面板里做，升级包要验证签名，失败会自动恢复。
 
@@ -42,7 +42,7 @@
                  ├─ 屏蔽   → 空应答
                  └─ 没命中 → 国内外判断 → 真实 IP，或 FakeIP 走兜底分组
 
-客户端流量 ──> nft 透明代理 ──> sing-box 或 mihomo ──> 节点 / 直连
+客户端流量 ──> nft 透明代理 ──> sing-box、sing-box (reF1nd) 或 mihomo ──> 节点 / 直连
 ```
 
 atomdns 每次返回 FakeIP 时，都会通过 EDNS0 选项把这个域名该走哪个组告诉代理内核。连接到达时，内核由 FakeIP 还原出域名，直接按这个绑定出站，不会再过一遍自己的路由规则。
@@ -94,9 +94,10 @@ curl -fsSL https://github.com/jasonxtt/atom/releases/latest/download/install.sh 
 
 | 仓库 | 内容 |
 |---|---|
-| [jasonxtt/atom](https://github.com/jasonxtt/atom)（本仓库） | 安装器、打包脚本、文档；用子模块固定下面三个仓库的配套版本 |
+| [jasonxtt/atom](https://github.com/jasonxtt/atom)（本仓库） | 安装器、打包脚本、文档；用子模块固定下面几个仓库的配套版本 |
 | [jasonxtt/atom-core](https://github.com/jasonxtt/atom-core)（`atomdns/`） | AtomDNS 的 atom 分支：DNS、规则表、节点和节点组、生成内核配置、管理 API、WebUI |
 | [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box)（`sing-box/`） | sing-box v1.14.4，加上 FakeIP 出口绑定补丁 |
+| [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box) 的 `atom/ref1nd` 分支（`sing-box-ref1nd/`） | [reF1nd/sing-box](https://github.com/reF1nd/sing-box) v1.14.9-reF1nd，加上同一套 FakeIP 出口绑定补丁 |
 | [jasonxtt/mihomo](https://github.com/jasonxtt/mihomo)（`mihomo/`） | mihomo v1.19.34，加上同一套 FakeIP 出口绑定补丁 |
 
 ## 致谢

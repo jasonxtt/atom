@@ -63,7 +63,7 @@ grep -q '"libc": "glibc"' "$PKG/manifest.json" || { echo "$ARCHIVE is not a glib
 # the build context: /opt/atom/bin (read-only programs) and /opt/atom/share (what a first start and an upgrade copy from)
 CTX="$STAGE/ctx"
 mkdir -p "$CTX/atom/bin" "$CTX/atom/share"
-for b in atomdns sing-box mihomo atom-installer; do
+for b in atomdns sing-box sing-box-ref1nd mihomo atom-installer; do
   [ -f "$PKG/bin/$b" ] || { echo "the package has no bin/$b" >&2; exit 2; }
   install -m 0755 "$PKG/bin/$b" "$CTX/atom/bin/$b"
 done

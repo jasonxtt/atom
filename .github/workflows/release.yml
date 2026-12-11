@@ -1,6 +1,6 @@
 name: Release
 
-# Builds all Atom components in GitHub Actions (atomdns + WebUI, sing-box with naive/cronet
+# Builds all Atom components in GitHub Actions (atomdns + WebUI, sing-box and sing-box-ref1nd with naive/cronet
 # for all 6 targets, mihomo, atom-installer), runs build-package.sh to assemble and verify
 # the 6 full and 6 lite release packages and the kernel files, install.sh, SHA256SUMS, and signs
 # atom-update-manifest.json.
@@ -177,12 +177,13 @@ jobs:
           if-no-files-found: error
 
   build-sing-box:
-    name: Build sing-box (${{ matrix.target }})
+    name: Build ${{ matrix.source }} (${{ matrix.target }})
     needs: meta
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        source: [sing-box, sing-box-ref1nd]
         target: [amd64, amd64-v3, arm64, amd64-musl, amd64-v3-musl, arm64-musl]
     steps:
       - uses: actions/checkout@v6
@@ -194,15 +195,15 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version-file: sing-box/go.mod
-          cache-dependency-path: sing-box/go.sum
+          go-version-file: ${{ matrix.source }}/go.mod
+          cache-dependency-path: ${{ matrix.source }}/go.sum
 
       - name: Ensure gpgv and sing-box tags
         run: |
           set -euo pipefail
           command -v gpgv >/dev/null || (sudo apt-get update && sudo apt-get install -y gpgv)
-          git -C sing-box describe --tags >/dev/null 2>&1 || git -C sing-box fetch --tags
-          echo "sing-box version: $(git -C sing-box describe --tags)"
+          git -C ${{ matrix.source }} describe --tags >/dev/null 2>&1 || git -C ${{ matrix.source }} fetch --tags
+          echo "${{ matrix.source }} version: $(git -C ${{ matrix.source }} describe --tags)"
 
       - name: Build sing-box with naive outbound
         env:
@@ -210,15 +211,16 @@ jobs:
         run: |
           set -euo pipefail
           installer/scripts/build-sing-box.sh \
-            --sing-box-dir sing-box \
+            --sing-box-dir ${{ matrix.source }} \
             --out out-sing-box \
             --work "$RUNNER_TEMP/naive" \
             --targets "${{ matrix.target }}"
-          git -C sing-box rev-parse HEAD > "out-sing-box/sing-box-commit-${{ matrix.target }}"
+          git -C ${{ matrix.source }} rev-parse HEAD > "out-sing-box/sing-box-commit-${{ matrix.target }}"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: sing-box-${{ matrix.target }}
+          # bin_<source>_<target>: the pattern bin_sing-box_* does not take the reF1nd ones
+          name: bin_${{ matrix.source }}_${{ matrix.target }}
           path: out-sing-box/*
           retention-days: 1
           if-no-files-found: error
@@ -251,27 +253,37 @@ jobs:
       - name: Download sing-box binaries
         uses: actions/download-artifact@v8
         with:
-          pattern: sing-box-*
+          pattern: bin_sing-box_*
           merge-multiple: true
           path: sing-box-bin
+
+      - name: Download sing-box-ref1nd binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bin_sing-box-ref1nd_*
+          merge-multiple: true
+          path: ref1nd-bin
 
       - name: Verify sing-box commits and submodule tags
         run: |
           set -euo pipefail
-          git -C sing-box describe --tags >/dev/null 2>&1 || git -C sing-box fetch --tags
           git -C mihomo describe --tags >/dev/null 2>&1 || git -C mihomo fetch --tags
-          want_commit="$(git -C sing-box rev-parse HEAD)"
-          for t in amd64 amd64-v3 arm64 amd64-musl amd64-v3-musl arm64-musl; do
-            test -f "sing-box-bin/sing-box-$t"
-            got_commit="$(cat "sing-box-bin/sing-box-commit-$t")"
-            if [ "$got_commit" != "$want_commit" ]; then
-              echo "sing-box-$t commit mismatch: $got_commit != $want_commit" >&2
-              exit 1
-            fi
-            chmod 0755 "sing-box-bin/sing-box-$t"
+          for pair in sing-box:sing-box-bin sing-box-ref1nd:ref1nd-bin; do
+            src="${pair%%:*}" bin="${pair#*:}"
+            git -C "$src" describe --tags >/dev/null 2>&1 || git -C "$src" fetch --tags
+            want_commit="$(git -C "$src" rev-parse HEAD)"
+            for t in amd64 amd64-v3 arm64 amd64-musl amd64-v3-musl arm64-musl; do
+              test -f "$bin/sing-box-$t"
+              got_commit="$(cat "$bin/sing-box-commit-$t")"
+              if [ "$got_commit" != "$want_commit" ]; then
+                echo "$src $t commit mismatch: $got_commit != $want_commit" >&2
+                exit 1
+              fi
+              chmod 0755 "$bin/sing-box-$t"
+            done
+            echo "$want_commit" > "$bin/sing-box-commit"
+            echo "$src: $(git -C "$src" describe --tags)"
           done
-          echo "$want_commit" > sing-box-bin/sing-box-commit
-          echo "sing-box: $(git -C sing-box describe --tags)"
           echo "mihomo:   $(git -C mihomo describe --tags --always)"
 
       - name: Build Atom release packages
@@ -293,6 +305,7 @@ jobs:
             --atomdns-dir atomdns-out \
             --atomdns-version "$ATOMDNS_VERSION" \
             --sing-box-bin sing-box-bin \
+            --ref1nd-bin ref1nd-bin \
             --out dist \
             ${KEY_FILE:+--signing-key "$KEY_FILE"}
 
@@ -310,12 +323,14 @@ jobs:
             pkg="verify/atom-$VERSION"
             cat "$pkg/manifest.json"
             jq -e '.["sing-box"].naive == true' "$pkg/manifest.json" >/dev/null
+            jq -e '.["sing-box-ref1nd"].naive == true' "$pkg/manifest.json" >/dev/null
             if [ "$suffix" = "amd64-v3" ]; then
               jq -e '.variant == "v3"' "$pkg/manifest.json" >/dev/null
             fi
             "$pkg/bin/atom-installer" version
             "$pkg/bin/atomdns" version
             "$pkg/bin/sing-box" version | tee /dev/stderr | grep -q 'with_naive_outbound'
+            "$pkg/bin/sing-box-ref1nd" version | tee /dev/stderr | grep -q 'with_naive_outbound'
             "$pkg/bin/mihomo" -v
             test -x "$pkg/install.sh"
             bash -n "$pkg/install.sh"
@@ -323,13 +338,15 @@ jobs:
               test -f "$pkg/package-signature.json"
             fi
             # The lite package has no kernel; the kernel files run.
-            if tar -tzf "dist/atom-$VERSION-linux-$suffix-lite.tar.gz" | grep -E '/bin/(sing-box|mihomo)$'; then
+            if tar -tzf "dist/atom-$VERSION-linux-$suffix-lite.tar.gz" | grep -E '/bin/(sing-box|sing-box-ref1nd|mihomo)$'; then
               echo "the lite package carries a kernel" >&2; exit 1
             fi
             zcat "dist/atom-$VERSION-kernel-sing-box-linux-$suffix.gz" > verify/sing-box-kernel
+            zcat "dist/atom-$VERSION-kernel-sing-box-ref1nd-linux-$suffix.gz" > verify/ref1nd-kernel
             zcat "dist/atom-$VERSION-kernel-mihomo-linux-$suffix.gz" > verify/mihomo-kernel
-            chmod +x verify/sing-box-kernel verify/mihomo-kernel
+            chmod +x verify/sing-box-kernel verify/ref1nd-kernel verify/mihomo-kernel
             verify/sing-box-kernel version | grep -q 'with_naive_outbound'
+            verify/ref1nd-kernel version | grep -q 'with_naive_outbound'
             verify/mihomo-kernel -v
           done
           rm -rf verify

@@ -229,7 +229,7 @@ func SetStopWait(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { platform.ServiceStopWait = old })
 }
 
-// openRCMachine stands in for OpenRC as Alpine has it, for an installation under p (the scripts of all four
+// openRCMachine stands in for OpenRC as Alpine has it, for an installation under p (the scripts of all five
 // services): the default runlevel holds links for the services in inDefault; rc-service fails (1) for a script
 // that does not exist, stop marks a service stopped (a second stop exits 1 when <dir>/old-openrc is there), status
 // answers the code in <dir>/status-<name>, else 3 once stopped and 0 before; `rc-update del` fails for a service
@@ -238,8 +238,10 @@ func OpenRCMachine(t *testing.T, inDefault ...string) (platform.Paths, string) {
 	t.Helper()
 	p := platform.Paths{Root: t.TempDir(), UnitDir: t.TempDir(), OpenRC: true}
 	InstalledWithServices(t, p)
-	if err := platform.WriteFileAtomic(p.UnitFile(platform.MihomoUnitName), []byte("#!/sbin/openrc-run\n"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, n := range []string{platform.MihomoUnitName, platform.Ref1ndUnitName} {
+		if err := platform.WriteFileAtomic(p.UnitFile(n), []byte("#!/sbin/openrc-run\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	levels, oldLevels, oldLogs := t.TempDir(), platform.RunlevelsDir, platform.OpenRCLogDir
 	platform.RunlevelsDir, platform.OpenRCLogDir = levels, filepath.Join(t.TempDir(), "log")

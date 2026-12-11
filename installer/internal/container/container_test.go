@@ -163,13 +163,15 @@ func boolS(b bool) string {
 
 func TestSetReloadCommandForTheContainer(t *testing.T) {
 	yaml := "  reload: [systemctl, reload-or-restart, atom-sing-box.service]\n  stop: [systemctl, stop, atom-sing-box.service]\n" +
-		"    reload: [systemctl, reload-or-restart, atom-mihomo.service]\n    stop: [systemctl, stop, atom-mihomo.service]\n"
+		"    reload: [systemctl, reload-or-restart, atom-mihomo.service]\n    stop: [systemctl, stop, atom-mihomo.service]\n" +
+		"    reload: [systemctl, reload-or-restart, atom-sing-box-ref1nd.service]\n    stop: [systemctl, stop, atom-sing-box-ref1nd.service]\n"
 	got, err := core.SetReloadCommand(yaml, "/opt/atom/bin/atom-installer")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := "  reload: [/opt/atom/bin/atom-installer, svc, reload, atom-sing-box]\n  stop: [/opt/atom/bin/atom-installer, svc, stop, atom-sing-box]\n" +
-		"    reload: [/opt/atom/bin/atom-installer, svc, reload, atom-mihomo]\n    stop: [/opt/atom/bin/atom-installer, svc, stop, atom-mihomo]\n"
+		"    reload: [/opt/atom/bin/atom-installer, svc, reload, atom-mihomo]\n    stop: [/opt/atom/bin/atom-installer, svc, stop, atom-mihomo]\n" +
+		"    reload: [/opt/atom/bin/atom-installer, svc, reload, atom-sing-box-ref1nd]\n    stop: [/opt/atom/bin/atom-installer, svc, stop, atom-sing-box-ref1nd]\n"
 	if got != want {
 		t.Errorf("got\n%s", got)
 	}
@@ -461,7 +463,7 @@ func TestControlSocketAndContainerInit(t *testing.T) {
 
 func TestContainerMaintenance(t *testing.T) {
 	p := containerPaths(t)
-	s, _ := testSup(t, p, shSpec("atom-sing-box", `exec sleep 30`), shSpec("atom-mihomo", `exec sleep 30`), shSpec("atom-dns", `exec sleep 30`))
+	s, _ := testSup(t, p, shSpec("atom-sing-box", `exec sleep 30`), shSpec("atom-mihomo", `exec sleep 30`), shSpec("atom-sing-box-ref1nd", `exec sleep 30`), shSpec("atom-dns", `exec sleep 30`))
 	closeAll, err := serveContainerSockets(p, s, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -607,6 +609,21 @@ func TestOnlyOneKernelRuns(t *testing.T) {
 	s2, _ := testSup(t, p2, sb, mh)
 	s2.boot()
 	if got := s2.list(); got[0].State != "stopped" || got[1].State != "running" || got[0].Desired != "stopped" {
+		t.Errorf("after boot %+v", got)
+	}
+	// all three marked running, reF1nd selected
+	s2.shutdown()
+	rf := shSpec("atom-sing-box-ref1nd", `exec sleep 30`)
+	rf.Group = "kernel"
+	p3 := containerPaths(t)
+	os.MkdirAll(filepath.Join(p3.Data(), "webinfo"), 0o755)
+	os.WriteFile(filepath.Join(p3.Data(), "webinfo", "atom_proxy.json"), []byte(`{"settings":{"backend":"sing-box-ref1nd"}}`), 0o600)
+	os.MkdirAll(p3.Etc(""), 0o755)
+	os.WriteFile(p3.Etc(servicesFile), []byte(`{"atom-sing-box":"running","atom-mihomo":"running","atom-sing-box-ref1nd":"running"}`), 0o644)
+	s3, _ := testSup(t, p3, sb, mh, rf)
+	s3.boot()
+	if got := s3.list(); got[0].State != "stopped" || got[1].State != "stopped" || got[2].State != "running" ||
+		got[0].Desired != "stopped" || got[1].Desired != "stopped" {
 		t.Errorf("after boot %+v", got)
 	}
 }

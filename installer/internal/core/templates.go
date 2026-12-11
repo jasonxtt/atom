@@ -160,7 +160,7 @@ func RenderDNSUnit(p platform.Paths, nftBin, sysctlBin string, gateway bool, rep
 	fmt.Fprintf(&pre, "ExecStartPre=%s\n", p.Lib("policy-route.sh"))
 	return fmt.Sprintf(`[Unit]
 Description=atom DNS (AtomDNS fork: rules, FakeIP and the control plane)
-After=network-online.target atom-sing-box.service atom-mihomo.service
+After=network-online.target atom-sing-box.service atom-mihomo.service atom-sing-box-ref1nd.service
 Wants=network-online.target
 
 [Service]
@@ -182,6 +182,10 @@ func RenderSingBoxUnit(p platform.Paths) string {
 
 func RenderMihomoUnit(p platform.Paths) string {
 	return RenderProxyUnit(p, "mihomo", "config.yaml", "-d", "-f")
+}
+
+func RenderRef1ndUnit(p platform.Paths) string {
+	return RenderProxyUnit(p, platform.Ref1ndKernel, "config.json", "run -D", "-c")
 }
 
 func RenderProxyUnit(p platform.Paths, backend, config, workArg, configArg string) string {
@@ -252,7 +256,7 @@ error_log=%[4]s/atom-dns.log
 
 depend() {
 	need net
-	after atom-sing-box atom-mihomo
+	after atom-sing-box atom-mihomo atom-sing-box-ref1nd
 	want crond
 }
 
@@ -269,6 +273,10 @@ func RenderSingBoxInit(p platform.Paths) string {
 
 func RenderMihomoInit(p platform.Paths) string {
 	return RenderProxyInit(p, "mihomo", "config.yaml", "-d", "-f")
+}
+
+func RenderRef1ndInit(p platform.Paths) string {
+	return RenderProxyInit(p, platform.Ref1ndKernel, "config.json", "run -D", "-c")
 }
 
 func RenderProxyInit(p platform.Paths, backend, config, workArg, configArg string) string {
@@ -323,7 +331,7 @@ exec rc-service %[1]s start
 
 var reloadCmdRe = regexp.MustCompile(`(?m)^([ 	]+reload:[ 	]*)\[[^\]\n]*atom-sing-box\.service\]`)
 
-// setReloadCommand rewrites the reload and stop commands of the two kernels in atom_rules.yaml. cmd is the
+// setReloadCommand rewrites the reload and stop commands of the kernels in atom_rules.yaml. cmd is the
 // reload script of sing-box (OpenRC); when it is the installer itself (the container version, which has no
 // service manager), every command becomes `atom-installer svc <action> <service>`.
 func SetReloadCommand(yaml, cmd string) (string, error) {
@@ -331,7 +339,7 @@ func SetReloadCommand(yaml, cmd string) (string, error) {
 		return "", fmt.Errorf("atom_rules.yaml has no sing-box reload command")
 	}
 	if filepath.Base(cmd) == "atom-installer" {
-		for _, backend := range []string{"sing-box", "mihomo"} {
+		for _, backend := range []string{"sing-box", "mihomo", platform.Ref1ndKernel} {
 			for _, a := range []struct{ yamlAction, action string }{{"reload-or-restart", "reload"}, {"stop", "stop"}} {
 				old := "[systemctl, " + a.yamlAction + ", atom-" + backend + ".service]"
 				if !strings.Contains(yaml, old) {
@@ -343,8 +351,10 @@ func SetReloadCommand(yaml, cmd string) (string, error) {
 		return yaml, nil
 	}
 	yaml = reloadCmdRe.ReplaceAllString(yaml, "${1}["+strings.ReplaceAll(cmd, "$", "$$")+"]")
-	yaml = strings.ReplaceAll(yaml, "[systemctl, reload-or-restart, atom-mihomo.service]", "["+filepath.Join(filepath.Dir(cmd), "reload-mihomo.sh")+"]")
-	for _, backend := range []string{"sing-box", "mihomo"} {
+	for _, backend := range []string{"mihomo", platform.Ref1ndKernel} {
+		yaml = strings.ReplaceAll(yaml, "[systemctl, reload-or-restart, atom-"+backend+".service]", "["+filepath.Join(filepath.Dir(cmd), "reload-"+backend+".sh")+"]")
+	}
+	for _, backend := range []string{"sing-box", "mihomo", platform.Ref1ndKernel} {
 		yaml = strings.ReplaceAll(yaml, "[systemctl, stop, atom-"+backend+".service]", "[rc-service, --ifstarted, atom-"+backend+", stop]")
 	}
 	return yaml, nil

@@ -10,3 +10,7 @@
 	path = mihomo
 	url = https://github.com/jasonxtt/mihomo.git
 	branch = atom/fakeip-outbound
+[submodule "sing-box-ref1nd"]
+	path = sing-box-ref1nd
+	url = https://github.com/jasonxtt/sing-box.git
+	branch = atom/ref1nd

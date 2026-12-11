@@ -35,7 +35,7 @@ var packagePlatforms = []string{"amd64", "arm64", "amd64-musl", "arm64-musl"}
 var variantPlatforms = []string{"amd64-v3", "amd64-v3-musl"}
 
 // Kernels are the proxy kernels a release also offers one by one, for the lite packages that carry none.
-var Kernels = []string{"sing-box", "mihomo"}
+var Kernels = []string{"sing-box", "mihomo", "sing-box-ref1nd"}
 
 type ReleaseAsset struct {
 	Name   string `json:"name"`

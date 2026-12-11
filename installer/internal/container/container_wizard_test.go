@@ -240,7 +240,7 @@ func TestNetworkStepFailsWhereAcceptRedirectsCannotBeWritten(t *testing.T) {
 func TestTeardownRemovesOnlyWhatTheInstallationLoaded(t *testing.T) {
 	p := containerPaths(t)
 	bin := testutil.FakeCommands(t, map[string]string{"nft": "", "ip": ""})
-	s, _ := testSup(t, p, shSpec("atom-sing-box", `exec sleep 30`), shSpec("atom-mihomo", `exec sleep 30`), shSpec("atom-dns", `exec sleep 30`))
+	s, _ := testSup(t, p, shSpec("atom-sing-box", `exec sleep 30`), shSpec("atom-mihomo", `exec sleep 30`), shSpec("atom-sing-box-ref1nd", `exec sleep 30`), shSpec("atom-dns", `exec sleep 30`))
 	closeAll, err := serveContainerSockets(p, s, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +327,7 @@ func installedContainer(t *testing.T, p platform.Paths) {
 func TestReconfigureOpensAWizardBesideThePanel(t *testing.T) {
 	p := containerPaths(t)
 	installedContainer(t, p)
-	s, _ := testSup(t, p, shSpec("atom-sing-box", `exec sleep 30`), shSpec("atom-mihomo", `exec sleep 30`), shSpec("atom-dns", `exec sleep 30`))
+	s, _ := testSup(t, p, shSpec("atom-sing-box", `exec sleep 30`), shSpec("atom-mihomo", `exec sleep 30`), shSpec("atom-sing-box-ref1nd", `exec sleep 30`), shSpec("atom-dns", `exec sleep 30`))
 	host := newWizardHost(p, s)
 	setWizardHost(host)
 	defer setWizardHost(nil)
@@ -392,7 +392,7 @@ func TestResetFromThePanelHandsOverToTheContainerWizard(t *testing.T) {
 	os.WriteFile(p.Data()+"/rule/geosite.dat", []byte("big"), 0o644)
 	os.MkdirAll(p.Backup()+"/reconfigure-20250101-000000.000000000", 0o755)
 	os.WriteFile(p.Backup()+"/reconfigure-20250101-000000.000000000/keep", []byte("x"), 0o644)
-	s, _ := testSup(t, p, shSpec("atom-sing-box", `exec sleep 30`), shSpec("atom-mihomo", `exec sleep 30`), shSpec("atom-dns", `exec sleep 30`))
+	s, _ := testSup(t, p, shSpec("atom-sing-box", `exec sleep 30`), shSpec("atom-mihomo", `exec sleep 30`), shSpec("atom-sing-box-ref1nd", `exec sleep 30`), shSpec("atom-dns", `exec sleep 30`))
 	host := newWizardHost(p, s)
 	setWizardHost(host)
 	defer setWizardHost(nil)
@@ -509,7 +509,7 @@ func unixTransport(path string) *http.Transport {
 
 func TestTeardownReportsWhatItCannotRemoveButNotWhatIsGone(t *testing.T) {
 	p := containerPaths(t)
-	s, _ := testSup(t, p, shSpec("atom-sing-box", `exec sleep 30`), shSpec("atom-mihomo", `exec sleep 30`), shSpec("atom-dns", `exec sleep 30`))
+	s, _ := testSup(t, p, shSpec("atom-sing-box", `exec sleep 30`), shSpec("atom-mihomo", `exec sleep 30`), shSpec("atom-sing-box-ref1nd", `exec sleep 30`), shSpec("atom-dns", `exec sleep 30`))
 	closeAll, err := serveContainerSockets(p, s, nil)
 	if err != nil {
 		t.Fatal(err)

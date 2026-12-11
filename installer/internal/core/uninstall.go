@@ -70,19 +70,19 @@ func TakeBack(p platform.Paths, strict bool, log platform.Logger) (*platform.Cha
 		return nil, nil, err
 	}
 	TeardownNetwork(p, ch, !strict, log)
-	units := []string{p.DNSUnit(), p.SingBoxUnit(), p.MihomoUnit()}
+	units := []string{p.DNSUnit(), p.SingBoxUnit(), p.MihomoUnit(), p.Ref1ndUnit()}
 	if strict {
 		for _, f := range units {
 			if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
 				return nil, nil, fmt.Errorf("删除服务文件：%w", err)
 			}
 		}
-		p.Init().Forget(log, platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName)
+		p.Init().Forget(log, platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName, platform.Ref1ndUnitName)
 	} else if _, err := os.Stat(p.State()); err == nil { // the units are written after install.json
 		for _, f := range units {
 			os.Remove(f)
 		}
-		p.Init().Forget(log, platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName)
+		p.Init().Forget(log, platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName, platform.Ref1ndUnitName)
 	}
 
 	var failed []string
@@ -205,10 +205,10 @@ func cmpBool(a, b bool) int {
 }
 
 // atomServices are the services of an installation, the maintenance service first (it can start the others).
-var AtomServices = []string{platform.MaintenanceUnitName, platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName}
+var AtomServices = []string{platform.MaintenanceUnitName, platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName, platform.Ref1ndUnitName}
 
 // atomPrograms are the programs of the installation that run as its services.
-var AtomPrograms = []string{"atomdns", "sing-box", "mihomo"}
+var AtomPrograms = []string{"atomdns", "sing-box", "mihomo", platform.Ref1ndKernel}
 
 // stopForReset stops atom's services and checks that they are stopped, before the reset deletes anything: a
 // stop or disable that fails, a service the service manager still reports running, or a process of atom's

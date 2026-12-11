@@ -374,7 +374,7 @@ func RestoreMaintenanceBackup(ins *core.Installer, backup string, network bool, 
 		return err
 	}
 	p := ins.Paths
-	for _, name := range []string{platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName} {
+	for _, name := range []string{platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName, platform.Ref1ndUnitName} {
 		if p.Init().IsActive(name) == "active" {
 			if err := p.Init().Stop(log, name); err != nil {
 				return err

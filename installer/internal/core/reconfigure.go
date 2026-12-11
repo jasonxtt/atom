@@ -65,7 +65,7 @@ func (rc *ReconfigureRun) Restore(ins *Installer, log platform.Logger) {
 // quiesce stops the new services (and with them any restart the service manager still has pending for them), so
 // that nothing recreates what is undone next.
 func (rc *ReconfigureRun) Quiesce(init platform.InitSystem, log platform.Logger) {
-	for _, n := range []string{platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName} {
+	for _, n := range []string{platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName, platform.Ref1ndUnitName} {
 		if err := init.Stop(log, n); err != nil {
 			log.Logf("  （忽略）%v", err)
 		}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -288,7 +289,7 @@ func (ins *Installer) StepDeps(cfg Config, j *Job) error {
 }
 
 // atom-installer first: once anything is installed, the uninstaller is there too.
-var InstalledBinaries = []string{"atom-installer", "atomdns", "sing-box", "mihomo"}
+var InstalledBinaries = []string{"atom-installer", "atomdns", "sing-box", "mihomo", platform.Ref1ndKernel}
 
 // FetchKernel downloads a kernel program of a release (tests replace it).
 var FetchKernel = release.FetchKernel
@@ -321,7 +322,7 @@ func (ins *Installer) InstallBinaries(log platform.Logger, retainInstaller bool,
 		src := filepath.Join(ins.PkgDir, "bin", name)
 		if kernel, isKernel := kernels[name]; isKernel {
 			src = kernel
-		} else if name == "sing-box" || name == "mihomo" {
+		} else if slices.Contains(release.Kernels, name) {
 			if err := os.Remove(ins.Paths.Bin(name)); err == nil {
 				log.Logf("删除旧版 %s（切换到它时重新下载）", name)
 			} else if !os.IsNotExist(err) {
@@ -505,14 +506,16 @@ func (ins *Installer) WriteNetworkFiles(st *platform.InstallState, log platform.
 	if p.Container { // no service definitions: the entry process starts the services itself
 		return nil
 	}
-	dnsDef, sbDef, mhDef := RenderDNSUnit, RenderSingBoxUnit, RenderMihomoUnit
+	dnsDef, sbDef, mhDef, rfDef := RenderDNSUnit, RenderSingBoxUnit, RenderMihomoUnit, RenderRef1ndUnit
 	if p.OpenRC {
-		dnsDef, sbDef, mhDef = RenderDNSInit, RenderSingBoxInit, RenderMihomoInit
+		dnsDef, sbDef, mhDef, rfDef = RenderDNSInit, RenderSingBoxInit, RenderMihomoInit, RenderRef1ndInit
 		if err := platform.ConfigureOpenRCLogs(p, log); err != nil {
 			return fmt.Errorf("配置日志轮转：%w", err)
 		}
-		if err := platform.WriteFileAtomic(p.Lib("reload-mihomo.sh"), []byte(RenderReloadScript("atom-mihomo")), 0o755); err != nil {
-			return err
+		for _, k := range []string{"mihomo", platform.Ref1ndKernel} {
+			if err := platform.WriteFileAtomic(p.Lib("reload-"+k+".sh"), []byte(RenderReloadScript("atom-"+k)), 0o755); err != nil {
+				return err
+			}
 		}
 		if err := platform.WriteFileAtomic(p.Lib("reload-sing-box.sh"), []byte(RenderReloadScript()), 0o755); err != nil {
 			return err
@@ -525,6 +528,9 @@ func (ins *Installer) WriteNetworkFiles(st *platform.InstallState, log platform.
 		return err
 	}
 	if err := platform.WriteFileAtomic(p.MihomoUnit(), []byte(mhDef(p)), p.UnitMode()); err != nil {
+		return err
+	}
+	if err := platform.WriteFileAtomic(p.Ref1ndUnit(), []byte(rfDef(p)), p.UnitMode()); err != nil {
 		return err
 	}
 	return p.Init().Reload(log)
@@ -772,7 +778,7 @@ func (ins *Installer) stepSettings(cfg Config, j *Job) error {
 		}
 	}
 	var providers []string
-	if sub := strings.TrimSpace(cfg.SubscriptionURL); sub != "" && cfg.Backend == "mihomo" {
+	if sub := strings.TrimSpace(cfg.SubscriptionURL); sub != "" && (cfg.Backend == "mihomo" || cfg.Backend == platform.Ref1ndKernel) {
 		id, err := addSubscription(api, sub)
 		if err != nil {
 			warn("订阅", err)
@@ -991,9 +997,11 @@ func TeardownNetwork(p platform.Paths, ch *platform.Changes, stopServices bool, 
 		}
 	}
 	if stopServices {
-		if _, err := os.Stat(p.MihomoUnit()); err == nil {
-			if err := p.Init().Stop(log, platform.MihomoUnitName); err != nil {
-				log.Logf("停止 mihomo 失败：%v", err)
+		for _, u := range []string{platform.MihomoUnitName, platform.Ref1ndUnitName} {
+			if _, err := os.Stat(p.UnitFile(u)); err == nil {
+				if err := p.Init().Stop(log, u); err != nil {
+					log.Logf("停止 %s 失败：%v", u, err)
+				}
 			}
 		}
 		if err := p.Init().DisableNow(log, platform.DNSUnitName, platform.SingBoxUnitName); err != nil {

@@ -98,8 +98,8 @@ type ProxyNftConfig struct {
 func ReadProxyNftConfig(p Paths, backend string) (ProxyNftConfig, error) {
 	var config ProxyNftConfig
 	switch backend {
-	case "sing-box":
-		err := ReadJSON(filepath.Join(p.Data(), "sing-box", "config.json"), &config)
+	case "sing-box", Ref1ndKernel:
+		err := ReadJSON(filepath.Join(p.Data(), backend, "config.json"), &config)
 		return config, err
 	case "mihomo":
 		var source struct {

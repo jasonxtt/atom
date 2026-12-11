@@ -82,7 +82,7 @@ func RemoveReplyRouting() error {
 func ContainerTeardown(p platform.Paths, log platform.Logger) error {
 	log.Logf("撤销本次加载的网络规则")
 	in := p.Init()
-	for _, n := range []string{platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName} {
+	for _, n := range []string{platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName, platform.Ref1ndUnitName} {
 		if err := in.Stop(log, n); err != nil {
 			log.Logf("  （忽略）%v", err)
 		}
@@ -143,6 +143,7 @@ func (ins *Installer) ContainerBackupItems() []BackupItem {
 		{path: filepath.Join(p.Data(), "config_custom.yaml"), name: "data/config_custom.yaml", file: true},
 		{path: filepath.Join(p.Data(), "mihomo", "config.yaml"), name: "data/mihomo/config.yaml", file: true, mode: 0o600},
 		{path: filepath.Join(p.Data(), "sing-box", "config.json"), name: "data/sing-box/config.json", file: true, mode: 0o600},
+		{path: filepath.Join(p.Data(), platform.Ref1ndKernel, "config.json"), name: "data/sing-box-ref1nd/config.json", file: true, mode: 0o600},
 		{path: filepath.Join(p.Data(), "rule", "atom_catalog.json"), name: "data/rule/atom_catalog.json", file: true},
 		{path: filepath.Join(p.Data(), "webinfo", "atom_auth.json"), name: "data/webinfo/atom_auth.json", file: true, mode: 0o600},
 	}
@@ -161,7 +162,7 @@ func ResetPending(p platform.Paths) string { return filepath.Join(KeptByReset(p)
 func ContainerUninstallForReset(p platform.Paths, log platform.Logger) (string, error) {
 	in := p.Init()
 	var failed []string
-	for _, n := range []string{platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName} {
+	for _, n := range []string{platform.DNSUnitName, platform.SingBoxUnitName, platform.MihomoUnitName, platform.Ref1ndUnitName} {
 		if err := in.Stop(log, n); err != nil {
 			failed = append(failed, fmt.Sprintf("%s（%v）", n, err))
 		}

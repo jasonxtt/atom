@@ -49,6 +49,7 @@ func (p Paths) Changes() string        { return p.Etc("changes.json") }
 func (p Paths) DNSUnit() string        { return p.UnitFile(DNSUnitName) }
 func (p Paths) SingBoxUnit() string    { return p.UnitFile(SingBoxUnitName) }
 func (p Paths) MihomoUnit() string     { return p.UnitFile(MihomoUnitName) }
+func (p Paths) Ref1ndUnit() string     { return p.UnitFile(Ref1ndUnitName) }
 
 // Etc is the state and the rules: etc/ of the installation, in the container the hidden directory of the data.
 func (p Paths) Etc(name string) string {
@@ -86,8 +87,13 @@ func (p Paths) ProxyService() (binary, unit, config string) {
 		} `json:"settings"`
 	}
 	data, err := os.ReadFile(filepath.Join(p.Data(), "webinfo", "atom_proxy.json"))
-	if err == nil && json.Unmarshal(data, &state) == nil && state.Settings.Backend == "mihomo" {
-		return "mihomo", MihomoUnitName, filepath.Join(p.Data(), "mihomo", "config.yaml")
+	if err == nil && json.Unmarshal(data, &state) == nil {
+		switch state.Settings.Backend {
+		case "mihomo":
+			return "mihomo", MihomoUnitName, filepath.Join(p.Data(), "mihomo", "config.yaml")
+		case Ref1ndKernel:
+			return Ref1ndKernel, Ref1ndUnitName, filepath.Join(p.Data(), Ref1ndKernel, "config.json")
+		}
 	}
 	return "sing-box", SingBoxUnitName, filepath.Join(p.Data(), "sing-box", "config.json")
 }
@@ -123,10 +129,13 @@ const (
 	DNSUnitName         = "atom-dns.service"
 	SingBoxUnitName     = "atom-sing-box.service"
 	MihomoUnitName      = "atom-mihomo.service"
-	DefaultPort         = 9996
-	Fwmark              = "0x233"
-	RouteTable          = "233"
-	RoutePriority       = "9233"
+	// Ref1ndKernel is sing-box built from the reF1nd fork: its program, backend and data directory.
+	Ref1ndKernel   = "sing-box-ref1nd"
+	Ref1ndUnitName = "atom-sing-box-ref1nd.service"
+	DefaultPort    = 9996
+	Fwmark         = "0x233"
+	RouteTable     = "233"
+	RoutePriority  = "9233"
 	// the single-NIC option that sends the answers to the LAN through the main router (deploy-nft.md 3.4)
 	ReplyMark     = "0x234"
 	ReplyTable    = "234"

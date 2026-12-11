@@ -48,7 +48,7 @@ atom 安装器已就绪，请在浏览器打开：
 
 ```text
 /opt/atom/
-  bin/      atomdns  atom-installer  sing-box 或 mihomo（只有用过的内核；升级只更新正在用的，其余删除）
+  bin/      atomdns  atom-installer  sing-box、sing-box-ref1nd 或 mihomo（只有用过的内核；升级只更新正在用的，其余删除）
   etc/      atom.nft  atom-gateway.nft（网关形态）  install.json  changes.json
   lib/      policy-route.sh
   data/     配置根（atomdns -d）：config_custom.yaml  sub_config/  webinfo/  sing-box/  ui/main/ …

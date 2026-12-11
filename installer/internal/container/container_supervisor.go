@@ -770,18 +770,25 @@ func (s *supervisor) boot() {
 			s.Logf("%v，按新安装处理", err)
 		}
 		want := s.desired()
-		skip := "" // the kernel that is not started although the file says so
-		// the kernels share ports and rules: of two that are marked running only the selected one starts
-		if want["atom-sing-box"] && want["atom-mihomo"] {
-			backend, _, _ := s.p.ProxyService()
-			other := "atom-mihomo"
-			if backend == "mihomo" {
-				other = "atom-sing-box"
+		skip := map[string]bool{} // the kernels that are not started although the file says so
+		// the kernels share ports and rules: of several that are marked running only the selected one starts
+		var running []string
+		for _, v := range s.svcs {
+			if v.spec.Group == "kernel" && want[v.spec.Name] {
+				running = append(running, v.spec.Name)
 			}
-			s.Logf("atom-sing-box 和 atom-mihomo 都记为运行，只启动选中的内核")
-			skip = other
-			if err := s.setDesired(other, false); err != nil {
-				s.Logf("%v", err)
+		}
+		if len(running) > 1 {
+			backend, _, _ := s.p.ProxyService()
+			s.Logf("%s 都记为运行，只启动选中的内核", strings.Join(running, "、"))
+			for _, name := range running {
+				if name == "atom-"+backend {
+					continue
+				}
+				skip[name] = true
+				if err := s.setDesired(name, false); err != nil {
+					s.Logf("%v", err)
+				}
 			}
 		}
 		s.ready = true
@@ -789,7 +796,7 @@ func (s *supervisor) boot() {
 		next = func(i int) {
 			for ; i < len(s.svcs); i++ {
 				v := s.svcs[i]
-				if s.closing || v.spec.Name == skip || !s.desired()[v.spec.Name] {
+				if s.closing || skip[v.spec.Name] || !s.desired()[v.spec.Name] {
 					continue
 				}
 				v.retry = true

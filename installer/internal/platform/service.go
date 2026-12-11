@@ -260,7 +260,7 @@ type SvcRequest struct {
 // ContainerInit is the InitSystem of the container version: it asks the entry process.
 type ContainerInit struct{ Socket string }
 
-var containerNames = map[string]bool{"atom-dns": true, "atom-sing-box": true, "atom-mihomo": true}
+var containerNames = map[string]bool{"atom-dns": true, "atom-sing-box": true, "atom-mihomo": true, "atom-sing-box-ref1nd": true}
 
 func (c ContainerInit) client(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: &http.Transport{
@@ -409,7 +409,7 @@ type ServiceInfo struct {
 }
 
 // PanelServices are the services the panel shows and may restart, in this order.
-var PanelServices = []string{"atom-maintenance", "atom-dns", "atom-sing-box", "atom-mihomo"}
+var PanelServices = []string{"atom-maintenance", "atom-dns", "atom-sing-box", "atom-mihomo", "atom-sing-box-ref1nd"}
 
 type ServiceStatus struct {
 	Name  string `json:"name"`
@@ -471,11 +471,13 @@ func InstalledServices(p Paths) []string {
 	return names
 }
 
-func IsKernel(unit string) bool { return unit == SingBoxUnitName || unit == MihomoUnitName }
+func IsKernel(unit string) bool {
+	return unit == SingBoxUnitName || unit == MihomoUnitName || unit == Ref1ndUnitName
+}
 
 // selectedKernel is the unit of the proxy kernel atom_proxy.json selects. "sing-box" (or the alias "singbox"),
 // and no backend at all (atomdns leaves out its default when it writes the settings), select sing-box;
-// "mihomo" selects mihomo. A file that cannot be read, no settings, null or anything else: "", neither.
+// "mihomo" selects mihomo, "sing-box-ref1nd" the reF1nd sing-box. A file that cannot be read, no settings, null or anything else: "", neither.
 func SelectedKernel(p Paths) string {
 	var state struct {
 		Settings map[string]json.RawMessage `json:"settings"`
@@ -497,6 +499,8 @@ func SelectedKernel(p Paths) string {
 		return SingBoxUnitName
 	case "mihomo":
 		return MihomoUnitName
+	case Ref1ndKernel:
+		return Ref1ndUnitName
 	}
 	return ""
 }

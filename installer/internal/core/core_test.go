@@ -1215,7 +1215,7 @@ func TestBackupKeepsThePanelLoginPrivate(t *testing.T) {
 func TestReconfigureRollbackStopsTheNewServicesFirst(t *testing.T) {
 	f := &testutil.FakeInit{}
 	(&ReconfigureRun{}).Quiesce(f, &testutil.RecLogger{})
-	if strings.Join(f.Stopped, ",") != "atom-dns.service,atom-sing-box.service,atom-mihomo.service" {
+	if strings.Join(f.Stopped, ",") != "atom-dns.service,atom-sing-box.service,atom-mihomo.service,atom-sing-box-ref1nd.service" {
 		t.Errorf("%v", f.Stopped)
 	}
 }

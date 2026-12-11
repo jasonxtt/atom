@@ -28,10 +28,10 @@ type Config struct {
 	FakeIPRange   string   `json:"fakeip_range"`
 	MixedPort     int      `json:"mixed_port"`
 	Nodes         string   `json:"nodes"` // share links, Clash YAML or sing-box JSON; may be empty
-	// Backend is the proxy kernel of a new installation: "sing-box" or "mihomo", no default. An installation
+	// Backend is the proxy kernel of a new installation: "sing-box", "mihomo" or "sing-box-ref1nd", no default. An installation
 	// that keeps its data (a reinstall, a reconfigure) keeps the saved choice and ignores both fields.
 	Backend string `json:"backend"`
-	// SubscriptionURL is one subscription for the built-in default group; only with the mihomo kernel.
+	// SubscriptionURL is one subscription for the built-in default group; only with mihomo or sing-box-ref1nd.
 	SubscriptionURL string `json:"subscription_url"`
 
 	// keepData is set by the server, not the client: the data of an earlier installation is there, and its
@@ -163,17 +163,17 @@ func (c *Config) Validate(ifaces []platform.Iface, installerPort int, busy func(
 		return errs
 	}
 	switch c.Backend {
-	case "sing-box", "mihomo":
+	case "sing-box", "mihomo", platform.Ref1ndKernel:
 	case "":
 		add("backend", "选择代理内核")
 	default:
-		add("backend", "代理内核只能是 sing-box 或 mihomo")
+		add("backend", "代理内核只能是 sing-box、mihomo 或 sing-box-ref1nd")
 	}
 	if sub := strings.TrimSpace(c.SubscriptionURL); sub != "" {
 		u, err := url.Parse(sub)
 		switch {
-		case c.Backend != "mihomo":
-			add("subscription_url", "订阅只能在 mihomo 内核下使用")
+		case c.Backend != "mihomo" && c.Backend != platform.Ref1ndKernel:
+			add("subscription_url", "订阅只能在 mihomo 或 sing-box (reF1nd) 内核下使用")
 		case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
 			add("subscription_url", "订阅地址要 http:// 或 https:// 开头")
 		case len(sub) > 8192:
