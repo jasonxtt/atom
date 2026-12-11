@@ -1,5 +1,12 @@
 # Changelog
 
+## 未发布
+
+### 内核更新
+- **升级 sing-box 至上游 v1.14.9**（基于 `v1.14.9` 重放 Atom 补丁，原为 `v1.14.6`）：
+  - 同步上游 `v1.14.7` / `v1.14.8` / `v1.14.9` 的修复，包含入站 TLS 客户端认证绕过与证书热加载竞态、外部 UI ZIP 解压路径穿越、UDP/QUIC 嗅探资源耗尽等安全修复，以及 TProxy 批量回写、UDP NAT 突发丢包、auto-redirect DNS 劫持绕过与 rp_filter 丢包、TCP/TLS DNS 复用失效连接卡顿等稳定性修复。
+- **mihomo**：上游最新正式版仍为 `v1.19.34`，保持不变。
+
 ## v0.4.5（2026-11-30，atomdns v0.7.0）
 
 - **新增 LXC 容器支持（含 PVE 非特权 LXC）**：支持在 Debian / Ubuntu / Alpine LXC 容器中使用 Linux 安装脚本，单网卡旁路由与双网卡网关均可用；安装阶段自动探测 `NET_ADMIN`、nftables 内核模块与策略路由，OpenRC 自动适配 LXC 文件描述符硬上限。
