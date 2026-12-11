@@ -18,8 +18,12 @@
 # With --sing-box-bin DIR it is taken from DIR/sing-box-<package> (one per package, built with naive on the Linux
 # build host by build-sing-box.sh, which also writes DIR/sing-box-commit); the commit must match --sing-box-dir.
 #
-# Output (default installer/dist): atom-<version>-linux-{amd64,amd64-v3,arm64,amd64-musl,amd64-v3-musl,arm64-musl}.tar.gz,
-# install.sh (this version and the six sha256 written into it), SHA256SUMS.
+# Output (default installer/dist), for each of the six platforms amd64, amd64-v3, arm64, amd64-musl, amd64-v3-musl,
+# arm64-musl:
+#   atom-<version>-linux-<platform>.tar.gz        the full package, every proxy kernel in it (offline, Telegram)
+#   atom-<version>-linux-<platform>-lite.tar.gz   the lite package, no proxy kernel (install.sh, online upgrade)
+#   atom-<version>-kernel-<kernel>-linux-<platform>.gz   sing-box and mihomo one by one, for the lite package
+# and install.sh (this version and the sha256 of the packages written into it), SHA256SUMS.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -190,28 +194,50 @@ JSON
   sed -e "s|@VERSION@|$VERSION|g" -e "s|@REPO@|$REPO|g" -e "s|@BUNDLED@|1|g" \
       -e "s|@SHA256_AMD64@||g" -e "s|@SHA256_AMD64_V3@||g" -e "s|@SHA256_ARM64@||g" \
       -e "s|@SHA256_AMD64_MUSL@||g" -e "s|@SHA256_AMD64_V3_MUSL@||g" -e "s|@SHA256_ARM64_MUSL@||g" \
+      -e "s|@FULL_SHA256_[A-Z0-9_]*@||g" \
       "$HERE/install.sh.in" > "$PKG/install.sh"
   chmod 0755 "$PKG/install.sh"
   bash -n "$PKG/install.sh"
-  if [ -n "$SIGNING_KEY" ]; then
-    "$HOST_INSTALLER" sign-package "$SIGNING_KEY" "$PKG" "$VERSION" "$arch" "$libc" ${arch_variant:+"$arch_variant"}
-  fi
-  ARCHIVE="$OUT/$NAME-linux-$pkgname.tar.gz"
-  rm -f "$ARCHIVE"
-  mktar "$STAGE/$pkgname" "$ARCHIVE" "$NAME"
-  SHAS="$SHAS $pkgname=$(sha256 "$ARCHIVE")"
-  echo "built $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"
+  # The lite package: the same without the kernels.
+  mkdir -p "$STAGE/$pkgname-lite"
+  cp -a "$PKG" "$STAGE/$pkgname-lite/$NAME"
+  rm -f "$STAGE/$pkgname-lite/$NAME/bin/sing-box" "$STAGE/$pkgname-lite/$NAME/bin/mihomo"
+  for kernel in sing-box mihomo; do
+    KERNEL="$OUT/$NAME-kernel-$kernel-linux-$pkgname.gz"
+    gzip -n -9 -c "$PKG/bin/$kernel" > "$KERNEL"
+    echo "built $KERNEL ($(du -h "$KERNEL" | cut -f1))"
+  done
+  for kind in full lite; do
+    dir="$STAGE/$pkgname"; ARCHIVE="$OUT/$NAME-linux-$pkgname.tar.gz"
+    [ "$kind" = full ] || { dir="$STAGE/$pkgname-lite"; ARCHIVE="$OUT/$NAME-linux-$pkgname-lite.tar.gz"; }
+    if [ -n "$SIGNING_KEY" ]; then
+      "$HOST_INSTALLER" sign-package "$SIGNING_KEY" "$dir/$NAME" "$VERSION" "$arch" "$libc" ${arch_variant:+"$arch_variant"}
+    fi
+    rm -f "$ARCHIVE"
+    mktar "$dir" "$ARCHIVE" "$NAME"
+    SHAS="$SHAS $kind-$pkgname=$(sha256 "$ARCHIVE")"
+    echo "built $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"
+  done
 done
 
-sha_of() { for e in $SHAS; do [ "${e%%=*}" = "$1" ] && echo "${e#*=}"; done; }
-sed -e "s|@VERSION@|$VERSION|g" -e "s|@REPO@|$REPO|g" -e "s|@BUNDLED@|0|g" \
-    -e "s|@SHA256_AMD64@|$(sha_of amd64)|g" -e "s|@SHA256_AMD64_V3@|$(sha_of amd64-v3)|g" -e "s|@SHA256_ARM64@|$(sha_of arm64)|g" \
-    -e "s|@SHA256_AMD64_MUSL@|$(sha_of amd64-musl)|g" -e "s|@SHA256_AMD64_V3_MUSL@|$(sha_of amd64-v3-musl)|g" -e "s|@SHA256_ARM64_MUSL@|$(sha_of arm64-musl)|g" \
+sha_of() { for e in $SHAS; do if [ "${e%%=*}" = "$1" ]; then echo "${e#*=}"; fi; done; }
+subst=()
+for p in $PACKAGES; do
+  pkgname="${p%%:*}"
+  key="$(printf '%s' "$pkgname" | tr 'a-z-' 'A-Z_')"
+  subst+=(-e "s|@SHA256_$key@|$(sha_of "lite-$pkgname")|g" -e "s|@FULL_SHA256_$key@|$(sha_of "full-$pkgname")|g")
+done
+sed -e "s|@VERSION@|$VERSION|g" -e "s|@REPO@|$REPO|g" -e "s|@BUNDLED@|0|g" "${subst[@]}" \
     "$HERE/install.sh.in" > "$OUT/install.sh"
 chmod 0755 "$OUT/install.sh"
 bash -n "$OUT/install.sh"
 (cd "$OUT" && : > SHA256SUMS
- for p in $PACKAGES; do f="atom-$VERSION-linux-${p%%:*}.tar.gz"; printf '%s  %s\n' "$(sha256 "$f")" "$f" >> SHA256SUMS; done
+ for p in $PACKAGES; do
+   for f in "atom-$VERSION-linux-${p%%:*}.tar.gz" "atom-$VERSION-linux-${p%%:*}-lite.tar.gz" \
+       "atom-$VERSION-kernel-sing-box-linux-${p%%:*}.gz" "atom-$VERSION-kernel-mihomo-linux-${p%%:*}.gz"; do
+     printf '%s  %s\n' "$(sha256 "$f")" "$f" >> SHA256SUMS
+   done
+ done
  printf '%s  %s\n' "$(sha256 install.sh)" install.sh >> SHA256SUMS)
 echo "wrote $OUT/install.sh, $OUT/SHA256SUMS"
 

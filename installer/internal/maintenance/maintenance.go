@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -123,7 +124,7 @@ func (m *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		m.RestartService(w, r)
 	case r.Method == "POST" && r.URL.Path == "/confirm":
 		m.ConfirmNetwork(w, r)
-	case r.Method == "POST" && (r.URL.Path == "/check" || r.URL.Path == "/upgrade" || r.URL.Path == "/network" || r.URL.Path == "/reset"):
+	case r.Method == "POST" && (r.URL.Path == "/check" || r.URL.Path == "/upgrade" || r.URL.Path == "/network" || r.URL.Path == "/reset" || r.URL.Path == "/kernel"):
 		m.Start(w, r)
 	default:
 		platform.WriteErr(w, 404, "没有这个维护接口")
@@ -148,6 +149,9 @@ func (m *Service) Start(w http.ResponseWriter, r *http.Request) {
 		Version string `json:"version"`
 	}
 	var network networkRequest
+	var kernel struct {
+		Name string `json:"name"`
+	}
 	switch kind {
 	case "check":
 		if DecodeMaintenance(r, &struct{}{}) != nil {
@@ -167,6 +171,11 @@ func (m *Service) Start(w http.ResponseWriter, r *http.Request) {
 	case "network":
 		if DecodeMaintenance(r, &network) != nil {
 			platform.WriteErr(w, 400, "无效的网络配置")
+			return
+		}
+	case "kernel":
+		if DecodeMaintenance(r, &kernel) != nil || !slices.Contains(release.Kernels, kernel.Name) {
+			platform.WriteErr(w, 400, "无效的内核")
 			return
 		}
 	}
@@ -215,6 +224,9 @@ func (m *Service) Start(w http.ResponseWriter, r *http.Request) {
 	if kind == "reset" {
 		job.Phase = "preparing"
 	}
+	if kind == "kernel" {
+		job.Phase, job.Version, job.Kernel = "downloading", st.Version, kernel.Name
+	}
 	if kind == "network" {
 		if network.Revision != networkRevision(st) {
 			platform.WriteErr(w, 409, "网络配置已更新，请重新读取")
@@ -236,6 +248,8 @@ func (m *Service) Start(w http.ResponseWriter, r *http.Request) {
 			m.runUpdate(st, job, lock)
 		case "reset":
 			m.RunReset(st, lock)
+		case "kernel":
+			m.runKernel(st, kernel.Name)
 		}
 	}()
 	platform.WriteResp(w, 202, m.job)

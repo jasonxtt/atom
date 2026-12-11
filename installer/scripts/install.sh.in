@@ -11,13 +11,15 @@
 # slow or not reachable), unpacks it into a private staging directory under /opt/atom and starts the installation wizard, whose address
 # it prints.
 #
-# Offline usage (single package from release or Telegram channel):
+# It downloads the lite package (no proxy kernel in it); the wizard downloads the kernel it is set to use.
+# Offline usage (the full package, all kernels in it, from the release or the Telegram channel):
 #   tar -xzf atom-<version>-linux-<arch>.tar.gz && sudo bash atom-<version>/install.sh
-# Or with a standalone install.sh:
+# Or with a standalone install.sh (the full or the lite package of this version):
 #   sudo bash install.sh --pkg /path/to/atom-<version>-linux-<arch>.tar.gz
 #
 # Environment (all optional):
-#   ATOM_MIRRORS      prefixes put before the GitHub address, tried in turn after the direct download
+#   ATOM_MIRRORS      prefixes put before the GitHub address, tried in turn after the direct download (the
+#                     installer uses them for the kernel as well)
 #   ATOM_REPO         owner/name of the GitHub repository that holds the release
 #   ATOM_PKG          a local package file or a URL to use instead of downloading the release (same as --pkg)
 #   ATOM_ARCH_VARIANT optional on x86_64: "auto" (default, picks amd64-v3 when CPU supports x86-64-v3),
@@ -31,6 +33,7 @@ ATOM_VERSION="@VERSION@"
 ATOM_REPO="${ATOM_REPO:-@REPO@}"
 ATOM_BUNDLED="@BUNDLED@"
 ATOM_MIRRORS="${ATOM_MIRRORS-https://gh-proxy.com/ https://ghfast.top/ https://down.mxw.xx.kg/ https://gh.noki.icu/}"
+export ATOM_MIRRORS
 
 ROOT=/opt/atom
 
@@ -119,6 +122,17 @@ pick_package() {
   esac
 }
 
+full_shas() { # package suffix: the sha256 of the full packages --pkg may give as well
+  case "$1" in
+    amd64) echo "@FULL_SHA256_AMD64@" ;;
+    amd64-v3) echo "@FULL_SHA256_AMD64_V3@ @FULL_SHA256_AMD64@" ;;
+    arm64) echo "@FULL_SHA256_ARM64@" ;;
+    amd64-musl) echo "@FULL_SHA256_AMD64_MUSL@" ;;
+    amd64-v3-musl) echo "@FULL_SHA256_AMD64_V3_MUSL@ @FULL_SHA256_AMD64_MUSL@" ;;
+    arm64-musl) echo "@FULL_SHA256_ARM64_MUSL@" ;;
+  esac
+}
+
 [ "$(id -u)" = 0 ] || die "需要 root。用法：curl -fsSL <脚本地址> | sudo bash"
 [ -r /etc/os-release ] || die "找不到 /etc/os-release"
 # shellcheck disable=SC1091
@@ -187,7 +201,8 @@ if [ -z "${ATOM_SHA256:-}" ]; then
     ATOM_SHA256="skip"
   fi
 fi
-ASSET="atom-${ATOM_VERSION}-linux-${PKG_SUFFIX}.tar.gz"
+PKG_OTHER_SHA256="$PKG_ALT_SHA256 $(full_shas "$PKG_SUFFIX")"
+ASSET="atom-${ATOM_VERSION}-linux-${PKG_SUFFIX}-lite.tar.gz"
 RELEASE_URL="https://github.com/${ATOM_REPO}/releases/download/v${ATOM_VERSION}/${ASSET}"
 
 check_pkg_manifest() {
@@ -315,8 +330,11 @@ verify() {
   local got
   got="$(sha256sum "$1" | cut -d' ' -f1)"
   [ "$got" = "$ATOM_SHA256" ] && return 0
-  if [ -n "${ATOM_PKG:-}" ] && [ -z "$EXPLICIT_SHA256" ] && [ -n "${PKG_ALT_SHA256:-}" ] && [ "$got" = "$PKG_ALT_SHA256" ]; then
-    return 0
+  if [ -n "${ATOM_PKG:-}" ] && [ -z "$EXPLICIT_SHA256" ]; then
+    local other
+    for other in $PKG_OTHER_SHA256; do
+      [ "$got" = "$other" ] && return 0
+    done
   fi
   return 1
 }
@@ -383,7 +401,7 @@ fi
 rm -f "$ROOT/run/installer.json"
 if [ "$INIT" = systemd ]; then
   systemctl reset-failed atom-installer.service 2>/dev/null || true
-  systemd-run --quiet --unit=atom-installer --collect --setenv=ATOM_WIZARD_BACKGROUND=1 "$PKG/bin/atom-installer" serve --pkg "$PKG" $WIZARD_ARGS \
+  systemd-run --quiet --unit=atom-installer --collect --setenv=ATOM_WIZARD_BACKGROUND=1 --setenv=ATOM_MIRRORS="$ATOM_MIRRORS" "$PKG/bin/atom-installer" serve --pkg "$PKG" $WIZARD_ARGS \
     || die "启动安装器失败"
 else
   mkdir -p "$ROOT/run"

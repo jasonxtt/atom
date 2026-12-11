@@ -2,7 +2,8 @@ name: Release
 
 # Builds all Atom components in GitHub Actions (atomdns + WebUI, sing-box with naive/cronet
 # for all 6 targets, mihomo, atom-installer), runs build-package.sh to assemble and verify
-# the 6 release packages, install.sh, SHA256SUMS, and signs atom-update-manifest.json.
+# the 6 full and 6 lite release packages and the kernel files, install.sh, SHA256SUMS, and signs
+# atom-update-manifest.json.
 #
 # Required repository secret:
 #   SUBMODULES_TOKEN          Fine-grained PAT (Contents: Read-only) for atom, atom-core, sing-box, mihomo
@@ -321,6 +322,15 @@ jobs:
             if [ -f dist/atom-update-manifest.json ]; then
               test -f "$pkg/package-signature.json"
             fi
+            # The lite package has no kernel; the kernel files run.
+            if tar -tzf "dist/atom-$VERSION-linux-$suffix-lite.tar.gz" | grep -E '/bin/(sing-box|mihomo)$'; then
+              echo "the lite package carries a kernel" >&2; exit 1
+            fi
+            zcat "dist/atom-$VERSION-kernel-sing-box-linux-$suffix.gz" > verify/sing-box-kernel
+            zcat "dist/atom-$VERSION-kernel-mihomo-linux-$suffix.gz" > verify/mihomo-kernel
+            chmod +x verify/sing-box-kernel verify/mihomo-kernel
+            verify/sing-box-kernel version | grep -q 'with_naive_outbound'
+            verify/mihomo-kernel -v
           done
           rm -rf verify
 

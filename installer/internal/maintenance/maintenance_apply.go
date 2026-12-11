@@ -139,6 +139,9 @@ func (m *Service) update(st *platform.InstallState, job platform.MaintenanceJob,
 	if err != nil {
 		return err
 	}
+	if lite, ok := rel.Lite[release.PackagePlatform(arch, targetVariant, expectedLibc)]; ok {
+		asset = lite // the new installer downloads the kernel in use
+	}
 	curVariant := core.InstalledVariant(p)
 	if job.Kind == "check" {
 		if err := m.Change(func(job *platform.MaintenanceJob) {

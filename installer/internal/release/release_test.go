@@ -4,14 +4,17 @@ import (
 	"atom-installer/internal/testutil"
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -68,15 +71,28 @@ func answerSOCKS(listener net.Listener) error {
 func TestSignedAtomRelease(t *testing.T) {
 	dir := t.TempDir()
 	version := "1.2.3"
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, platform := range append(append([]string{}, packagePlatforms...), variantPlatforms...) {
 		path := filepath.Join(dir, ReleasePackageName(version, platform))
 		if err := os.WriteFile(path, []byte(platform), 0o600); err != nil {
 			t.Fatal(err)
 		}
-	}
-	public, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+		if err := os.WriteFile(filepath.Join(dir, ReleaseLiteName(version, platform)), []byte("lite "+platform), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if platform == "arm64-musl" { // a release without every kernel file is refused
+			if err := SignUpdateRelease(dir, version, key); err == nil {
+				t.Fatal("signed a release without its kernel files")
+			}
+		}
+		for _, kernel := range Kernels {
+			if err := os.WriteFile(filepath.Join(dir, ReleaseKernelName(version, kernel, platform)), []byte(kernel+" "+platform), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if err := SignUpdateRelease(dir, version, key); err != nil {
 		t.Fatal(err)
@@ -149,6 +165,31 @@ func TestSignedAtomRelease(t *testing.T) {
 	}
 	if asset, variant, libc, err := ResolveUpdateAsset(legacyRel, "amd64", "debian", true); err != nil || asset.Name != ReleasePackageName(version, "amd64") || variant != "" || libc != "glibc" {
 		t.Fatalf("legacy fallback: got (%+v, %q, %q, %v)", asset, variant, libc, err)
+	}
+
+	if lite := release.Lite["amd64-v3-musl"]; lite.Name != "atom-1.2.3-linux-amd64-v3-musl-lite.tar.gz" || lite.Size != int64(len("lite amd64-v3-musl")) {
+		t.Fatalf("lite: %+v", lite)
+	}
+	if kernel := release.Kernels["mihomo"]["arm64"]; kernel.Name != "atom-1.2.3-kernel-mihomo-linux-arm64.gz" || kernel.Size != int64(len("mihomo arm64")) {
+		t.Fatalf("kernel: %+v", kernel)
+	}
+	// The lite and kernel entries are checked like the packages.
+	for _, edit := range []func(*UpdateRelease){
+		func(r *UpdateRelease) { r.Kernels["tor"] = r.Kernels["mihomo"] },
+		func(r *UpdateRelease) { r.Kernels["mihomo"]["mips"] = r.Kernels["mihomo"]["arm64"] },
+		func(r *UpdateRelease) { r.Kernels["sing-box"]["arm64"] = r.Kernels["mihomo"]["arm64"] },
+		func(r *UpdateRelease) { r.Lite["amd64"] = r.Assets["amd64"] },
+	} {
+		var changed UpdateRelease
+		if err := json.Unmarshal(signed.Payload, &changed); err != nil {
+			t.Fatal(err)
+		}
+		edit(&changed)
+		payload, _ := json.Marshal(changed)
+		raw, _ := json.Marshal(SignedRelease{Payload: payload, Signature: ed25519.Sign(key, payload)})
+		if _, err := VerifyRelease(raw, public); err == nil {
+			t.Fatalf("accepted %+v", changed)
+		}
 	}
 
 	signed.Payload = bytes.Replace(signed.Payload, []byte("1.2.3"), []byte("9.9.9"), 1)
@@ -284,5 +325,125 @@ func TestSignedPackageDirVerification(t *testing.T) {
 	}
 	if err := SignPackageDirWithVariant(dir, "1.2.3", "arm64", "v3", "glibc", priv); err == nil {
 		t.Fatal("accepted invalid arm64/v3 target")
+	}
+}
+
+func TestPackagePlatform(t *testing.T) {
+	for _, tc := range [][4]string{
+		{"amd64", "", "glibc", "amd64"}, {"amd64", "v3", "glibc", "amd64-v3"}, {"amd64", "v3", "musl", "amd64-v3-musl"},
+		{"arm64", "", "musl", "arm64-musl"},
+	} {
+		if got := PackagePlatform(tc[0], tc[1], tc[2]); got != tc[3] || !isPlatform(got) {
+			t.Fatalf("%v: %s", tc, got)
+		}
+	}
+}
+
+func TestInstallKernelArchive(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "kernel.gz")
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	gz.Write([]byte("kernel program"))
+	gz.Close()
+	if err := os.WriteFile(archive, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "bin", "mihomo")
+	os.MkdirAll(filepath.Dir(target), 0o755)
+	if err := os.WriteFile(target, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallKernelArchive(archive, target); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(target)
+	info, _ := os.Stat(target)
+	if err != nil || string(data) != "kernel program" || info.Mode().Perm() != 0o755 {
+		t.Fatalf("%q %v %v", data, info.Mode(), err)
+	}
+	// Not gzip: the old program stays and no temporary file is left.
+	if err := os.WriteFile(archive, []byte("plain"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallKernelArchive(archive, target); err == nil {
+		t.Fatal("installed a file that is not gzip")
+	}
+	entries, _ := os.ReadDir(filepath.Dir(target))
+	if data, _ := os.ReadFile(target); string(data) != "kernel program" || len(entries) != 1 {
+		t.Fatalf("after a bad archive: %q, %d entries", data, len(entries))
+	}
+}
+
+func TestUpdateSourcesFollowATOM_MIRRORS(t *testing.T) {
+	t.Setenv("ATOM_MIRRORS", "https://one.invalid/ https://two.invalid/")
+	sources := UpdateSources(0)
+	if len(sources) != 3 || sources[1].Prefix != "https://one.invalid/" || sources[2].Prefix != "https://two.invalid/" {
+		t.Fatalf("%+v", sources)
+	}
+	t.Setenv("ATOM_MIRRORS", "")
+	if sources := UpdateSources(0); len(sources) != 1 || sources[0].Prefix != "" {
+		t.Fatalf("empty ATOM_MIRRORS: %+v", sources)
+	}
+}
+
+func TestFetchKernelThroughAMirror(t *testing.T) {
+	dir := t.TempDir()
+	version := "1.2.3"
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var program bytes.Buffer
+	gz := gzip.NewWriter(&program)
+	gz.Write([]byte("mihomo for arm64"))
+	gz.Close()
+	for _, plat := range allPlatforms() {
+		for _, name := range []string{ReleasePackageName(version, plat), ReleaseLiteName(version, plat)} {
+			os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600)
+		}
+		for _, kernel := range Kernels {
+			os.WriteFile(filepath.Join(dir, ReleaseKernelName(version, kernel, plat)), program.Bytes(), 0o600)
+		}
+	}
+	if err := SignUpdateRelease(dir, version, key); err != nil {
+		t.Fatal(err)
+	}
+	old := UpdatePublicKey()
+	SetUpdatePublicKey(base64.RawStdEncoding.EncodeToString(public))
+	defer SetUpdatePublicKey(old)
+	tamper := false
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A mirror prefix: the GitHub address follows the mirror's own.
+		name, ok := strings.CutPrefix(r.URL.Path, "/"+ReleaseBase+"download/v"+version+"/")
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if !ok || err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if tamper && strings.HasSuffix(name, ".gz") {
+			data[len(data)-1] ^= 1
+		}
+		w.Write(data)
+	}))
+	defer mirror.Close()
+	sources := []DownloadSource{{Name: "mirror", Prefix: mirror.URL + "/"}}
+	target := filepath.Join(t.TempDir(), "bin", "mihomo")
+	if err := FetchKernel(version, "mihomo", "arm64", target, sources, &testutil.RecLogger{}, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "mihomo for arm64" {
+		t.Fatalf("installed %q", data)
+	}
+	tamper = true
+	other := filepath.Join(filepath.Dir(target), "sing-box")
+	if err := FetchKernel(version, "sing-box", "arm64", other, sources, &testutil.RecLogger{}, func(string) {}); err == nil {
+		t.Fatal("installed a kernel that does not match the manifest")
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(target)); len(entries) != 1 {
+		t.Fatalf("left behind: %v", entries)
+	}
+	if err := FetchKernel(version, "mihomo", "mips", other, sources, &testutil.RecLogger{}, func(string) {}); err == nil {
+		t.Fatal("found a kernel for an unknown platform")
 	}
 }

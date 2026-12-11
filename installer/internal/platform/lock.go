@@ -81,6 +81,8 @@ type MaintenanceJob struct {
 	WizardURLs []string `json:"wizard_urls,omitempty"`
 	WizardPID  int      `json:"wizard_pid,omitempty"`
 	Package    string   `json:"package,omitempty"`
+	// A kernel download (maintenance_kernel.go): the kernel.
+	Kernel string `json:"kernel,omitempty"`
 }
 
 func AdoptOperationLock(p Paths, fd uintptr) (*os.File, error) {

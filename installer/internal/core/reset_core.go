@@ -80,7 +80,7 @@ func PrepareResetPackage(p platform.Paths, ver string) (string, error) {
 		}
 		for _, name := range InstalledBinaries {
 			src := p.Bin(name)
-			if _, err := os.Stat(src); os.IsNotExist(err) && name == "mihomo" {
+			if _, err := os.Stat(src); os.IsNotExist(err) && (name == "sing-box" || name == "mihomo") { // the wizard downloads it
 				continue
 			}
 			if err := platform.CopyFileAtomic(src, filepath.Join(dir, "bin", name), 0o755); err != nil {

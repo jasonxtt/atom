@@ -25,6 +25,7 @@ const (
 	MaxUploadPackage     = 256 << 20
 	maxUpdateManifest    = 64 << 10
 	maxPackageSignature  = 512 << 10
+	maxKernelProgram     = 512 << 20 // unpacked; the archive itself is checked against the manifest
 )
 
 // The release builder embeds the public key in all installer binaries.
@@ -33,16 +34,24 @@ var ReleaseVersion = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8
 var packagePlatforms = []string{"amd64", "arm64", "amd64-musl", "arm64-musl"}
 var variantPlatforms = []string{"amd64-v3", "amd64-v3-musl"}
 
+// Kernels are the proxy kernels a release also offers one by one, for the lite packages that carry none.
+var Kernels = []string{"sing-box", "mihomo"}
+
 type ReleaseAsset struct {
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
 }
 
+// UpdateRelease is the signed release manifest. Assets and Variants are the full packages (all kernels in them)
+// under the names installed versions before the lite packages download; Lite are the same packages without the
+// kernels, and Kernels the kernel programs by kernel and platform. Both are absent from older manifests.
 type UpdateRelease struct {
-	Version  string                  `json:"version"`
-	Assets   map[string]ReleaseAsset `json:"assets"`
-	Variants map[string]ReleaseAsset `json:"variants,omitempty"`
+	Version  string                             `json:"version"`
+	Assets   map[string]ReleaseAsset            `json:"assets"`
+	Variants map[string]ReleaseAsset            `json:"variants,omitempty"`
+	Lite     map[string]ReleaseAsset            `json:"lite,omitempty"`
+	Kernels  map[string]map[string]ReleaseAsset `json:"kernels,omitempty"`
 }
 
 type SignedRelease struct {
@@ -65,6 +74,31 @@ type SignedPackage struct {
 
 func ReleasePackageName(version, plat string) string {
 	return "atom-" + version + "-linux-" + plat + ".tar.gz"
+}
+
+func ReleaseLiteName(version, plat string) string {
+	return "atom-" + version + "-linux-" + plat + "-lite.tar.gz"
+}
+
+// ReleaseKernelName is a kernel program, gzip-compressed.
+func ReleaseKernelName(version, kernel, plat string) string {
+	return "atom-" + version + "-kernel-" + kernel + "-linux-" + plat + ".gz"
+}
+
+// PackagePlatform is the platform name of a package: amd64, amd64-v3-musl, arm64-musl, ...
+func PackagePlatform(arch, variant, libc string) string {
+	plat := arch
+	if variant == "v3" {
+		plat += "-v3"
+	}
+	if libc == "musl" {
+		plat += "-musl"
+	}
+	return plat
+}
+
+func allPlatforms() []string {
+	return append(append([]string{}, packagePlatforms...), variantPlatforms...)
 }
 
 func UpdatePlatform(arch, distro string) (string, error) {
@@ -105,9 +139,30 @@ func ResolveUpdateAsset(rel *UpdateRelease, arch, distro string, amd64V3 bool) (
 }
 
 func validReleaseAsset(version, plat string, asset ReleaseAsset) bool {
+	return validAsset(ReleasePackageName(version, plat), asset)
+}
+
+func validAsset(name string, asset ReleaseAsset) bool {
 	hash, err := hex.DecodeString(asset.SHA256)
-	return asset.Name == ReleasePackageName(version, plat) && asset.Size > 0 &&
-		asset.Size <= maxUpdatePackage && err == nil && len(hash) == 32
+	return asset.Name == name && asset.Size > 0 && asset.Size <= maxUpdatePackage && err == nil && len(hash) == 32
+}
+
+func isPlatform(plat string) bool {
+	for _, known := range allPlatforms() {
+		if plat == known {
+			return true
+		}
+	}
+	return false
+}
+
+func isKernel(name string) bool {
+	for _, kernel := range Kernels {
+		if name == kernel {
+			return true
+		}
+	}
+	return false
 }
 
 func isKnownVariantPlatform(plat string) bool {
@@ -138,6 +193,21 @@ func VerifyRelease(raw []byte, public ed25519.PublicKey) (*UpdateRelease, error)
 	for plat, asset := range release.Variants {
 		if !isKnownVariantPlatform(plat) || !validReleaseAsset(release.Version, plat, asset) {
 			return nil, fmt.Errorf("升级清单中的 %s 安装包无效", plat)
+		}
+	}
+	for plat, asset := range release.Lite {
+		if !isPlatform(plat) || !validAsset(ReleaseLiteName(release.Version, plat), asset) {
+			return nil, fmt.Errorf("升级清单中的 %s 精简包无效", plat)
+		}
+	}
+	for kernel, assets := range release.Kernels {
+		if !isKernel(kernel) {
+			return nil, fmt.Errorf("升级清单中有未知内核 %s", kernel)
+		}
+		for plat, asset := range assets {
+			if !isPlatform(plat) || !validAsset(ReleaseKernelName(release.Version, kernel, plat), asset) {
+				return nil, fmt.Errorf("升级清单中的 %s 内核（%s）无效", kernel, plat)
+			}
 		}
 	}
 	return &release, nil
@@ -189,6 +259,30 @@ func SignUpdateRelease(dir, version string, key ed25519.PrivateKey) error {
 			return err
 		}
 		release.Variants[plat] = ReleaseAsset{name, info.Size(), platform.FileSHA256(path)}
+	}
+	asset := func(name string) (ReleaseAsset, error) {
+		path := filepath.Join(dir, name)
+		info, err := os.Stat(path)
+		if err != nil {
+			return ReleaseAsset{}, err
+		}
+		return ReleaseAsset{name, info.Size(), platform.FileSHA256(path)}, nil
+	}
+	release.Lite = make(map[string]ReleaseAsset)
+	release.Kernels = make(map[string]map[string]ReleaseAsset)
+	for _, plat := range allPlatforms() {
+		var err error
+		if release.Lite[plat], err = asset(ReleaseLiteName(version, plat)); err != nil {
+			return err
+		}
+		for _, kernel := range Kernels {
+			if release.Kernels[kernel] == nil {
+				release.Kernels[kernel] = make(map[string]ReleaseAsset)
+			}
+			if release.Kernels[kernel][plat], err = asset(ReleaseKernelName(version, kernel, plat)); err != nil {
+				return err
+			}
+		}
 	}
 	payload, err := json.Marshal(release)
 	if err != nil {

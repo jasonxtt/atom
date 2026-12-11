@@ -2,6 +2,7 @@ package core
 
 import (
 	"atom-installer/internal/platform"
+	"atom-installer/internal/release"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -182,7 +183,7 @@ func (ins *Installer) RunInstall(cfg Config, j *Job) {
 	err := func() error {
 		steps := []func() error{
 			func() error { return ins.StepDeps(cfg, j) },
-			func() error { return ins.stepBinaries(j) },
+			func() error { return ins.stepBinaries(cfg, j) },
 			func() error { return ins.stepConfig(run, j) },
 			func() error {
 				if err := ins.CheckRouteTable(cfg); err != nil { // nothing has been changed yet: no teardown for a refusal
@@ -289,16 +290,44 @@ func (ins *Installer) StepDeps(cfg Config, j *Job) error {
 // atom-installer first: once anything is installed, the uninstaller is there too.
 var InstalledBinaries = []string{"atom-installer", "atomdns", "sing-box", "mihomo"}
 
-func (ins *Installer) InstallBinaries(log platform.Logger, retainInstaller bool) error {
+// FetchKernel downloads a kernel program of a release (tests replace it).
+var FetchKernel = release.FetchKernel
+
+// InstallBinaries installs the programs of the package. A full package has every proxy kernel, a lite one none:
+// the kernel backend uses is then downloaded for this version first, before anything is replaced, through the
+// local mixed port when mixedPort is set; another kernel left from the previous version would not fit this one
+// and is removed (a switch downloads it again).
+func (ins *Installer) InstallBinaries(log platform.Logger, retainInstaller bool, backend string, mixedPort int) error {
+	kernels := make(map[string]string)
+	for _, name := range release.Kernels {
+		src := filepath.Join(ins.PkgDir, "bin", name)
+		if _, err := os.Stat(src); err == nil {
+			kernels[name] = src
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	if _, ok := kernels[backend]; !ok {
+		dir, err := ins.downloadKernel(backend, mixedPort, log)
+		if dir != "" {
+			defer os.RemoveAll(dir)
+		}
+		if err != nil {
+			return fmt.Errorf("下载 %s 内核：%w", backend, err)
+		}
+		kernels[backend] = filepath.Join(dir, backend)
+	}
 	for _, name := range InstalledBinaries {
 		src := filepath.Join(ins.PkgDir, "bin", name)
-		if name == "mihomo" {
-			if _, err := os.Stat(src); os.IsNotExist(err) {
-				if backend, _, _ := ins.Paths.ProxyService(); backend == "mihomo" {
-					return fmt.Errorf("目标版本没有 mihomo，请先切换到 sing-box")
-				}
-				continue
+		if kernel, isKernel := kernels[name]; isKernel {
+			src = kernel
+		} else if name == "sing-box" || name == "mihomo" {
+			if err := os.Remove(ins.Paths.Bin(name)); err == nil {
+				log.Logf("删除旧版 %s（切换到它时重新下载）", name)
+			} else if !os.IsNotExist(err) {
+				return fmt.Errorf("%s: %w", name, err)
 			}
+			continue
 		}
 		if retainInstaller && name == "atom-installer" {
 			// The freshly generated units call this installer's WAN hook,
@@ -317,12 +346,36 @@ func (ins *Installer) InstallBinaries(log platform.Logger, retainInstaller bool)
 	return nil
 }
 
-func (ins *Installer) stepBinaries(j *Job) error {
+// downloadKernel fetches kernel for the version and platform of the package into a new directory under the
+// installation root, which the caller removes.
+func (ins *Installer) downloadKernel(kernel string, mixedPort int, log platform.Logger) (string, error) {
+	var m platform.Manifest
+	if err := platform.ReadJSON(filepath.Join(ins.PkgDir, "manifest.json"), &m); err != nil || m.Arch == "" || m.Libc == "" {
+		return "", fmt.Errorf("安装包的 manifest.json 无效")
+	}
+	if err := os.MkdirAll(ins.Paths.Root, 0o755); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(ins.Paths.Root, "kernel.")
+	if err != nil {
+		return "", err
+	}
+	log.Logf("下载 %s 内核（Atom %s）", kernel, ins.Version)
+	err = FetchKernel(ins.Version, kernel, release.PackagePlatform(m.Arch, m.Variant, m.Libc), filepath.Join(dir, kernel),
+		release.UpdateSources(mixedPort), log, func(string) {})
+	return dir, err
+}
+
+func (ins *Installer) stepBinaries(cfg Config, j *Job) error {
 	if ins.Reconfigure {
 		j.Logf("程序已经是 %s", ins.Version) // the upgrade that precedes a reconfigure installed them
 		return nil
 	}
-	return ins.InstallBinaries(j, false)
+	backend := cfg.Backend
+	if cfg.KeepData {
+		backend, _, _ = ins.Paths.ProxyService()
+	}
+	return ins.InstallBinaries(j, false, backend, 0)
 }
 
 func (ins *Installer) refreshConfig(target string, panelPort int) error {

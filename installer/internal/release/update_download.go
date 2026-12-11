@@ -2,6 +2,7 @@ package release
 
 import (
 	"atom-installer/internal/platform"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +34,11 @@ func UpdateSources(port int) []DownloadSource {
 		sources = append(sources, DownloadSource{Name: "本机 mixed · " + proxy.Host, Proxy: proxy})
 	}
 	sources = append(sources, DownloadSource{Name: "GitHub 直连"})
-	for _, prefix := range UpdateMirrors {
+	mirrors := UpdateMirrors
+	if list, ok := os.LookupEnv("ATOM_MIRRORS"); ok { // install.sh passes on the prefixes it was given
+		mirrors = strings.Fields(list)
+	}
+	for _, prefix := range mirrors {
 		sources = append(sources, DownloadSource{Name: strings.TrimPrefix(strings.TrimSuffix(prefix, "/"), "https://"), Prefix: prefix})
 	}
 	return sources
@@ -190,6 +196,66 @@ func StoreUpdatePackage(target string, asset ReleaseAsset, reader io.Reader) err
 	}
 	if err != nil {
 		os.Remove(target)
+	}
+	return err
+}
+
+// FetchKernel downloads the kernel program of Atom release version for plat to target (mode 0755). The program is
+// checked against the release's signed manifest.
+func FetchKernel(version, kernel, plat, target string, sources []DownloadSource, log platform.Logger, current func(string)) error {
+	route := ReleaseBase + "download/v" + version + "/"
+	rel, err := FetchUpdateRelease(route+UpdateManifestName, version, sources, log, current)
+	if err != nil {
+		return err
+	}
+	asset, ok := rel.Kernels[kernel][plat]
+	if !ok {
+		return fmt.Errorf("Atom %s 的发布里没有 %s 内核（%s）", version, kernel, plat)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(target), ".kernel-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	archive := filepath.Join(stage, asset.Name)
+	if err := FetchUpdatePackage(route+asset.Name, archive, asset, sources, log, current); err != nil {
+		return err
+	}
+	return InstallKernelArchive(archive, target)
+}
+
+// InstallKernelArchive unpacks a gzip-compressed kernel program to target (mode 0755), replacing it atomically.
+func InstallKernelArchive(archive, target string) error {
+	in, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	gz, err := gzip.NewReader(in)
+	if err != nil {
+		return fmt.Errorf("内核文件格式无效：%w", err)
+	}
+	defer gz.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, err = io.Copy(tmp, io.LimitReader(gz, maxKernelProgram))
+	if err == nil {
+		err = tmp.Chmod(0o755)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(name, target)
+	}
+	if err != nil {
+		os.Remove(name)
 	}
 	return err
 }

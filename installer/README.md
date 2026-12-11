@@ -14,7 +14,7 @@ Alpine 上（脚本是 bash）：
 apk add bash curl && curl -fsSL <install.sh 的地址> | bash
 ```
 
-脚本下载配套包（先 GitHub，慢或不通时依次换加速前缀）、校验 sha256、解到 `/opt/atom/` 下的临时目录，起安装向导并打印地址：
+脚本下载精简包（不带代理内核；先 GitHub，慢或不通时依次换加速前缀）、校验 sha256、解到 `/opt/atom/` 下的临时目录，起安装向导并打印地址。向导里选了哪个代理内核，安装时就下载哪个（同样的下载来源，按签名升级清单校验）：
 
 ```text
 atom 安装器已就绪，请在浏览器打开：
@@ -42,13 +42,13 @@ atom 安装器已就绪，请在浏览器打开：
 /opt/atom/bin/atom-installer uninstall --purge  # 连数据一起删
 ```
 
-脚本支持 `--pkg <本地包或地址>`（等同环境变量 `ATOM_PKG`），其余环境变量：`ATOM_MIRRORS`（加速前缀，空格分隔，设成空串就只直连）、`ATOM_REPO`（owner/name）、`ATOM_SHA256`（包必须有的 sha256，`skip` 关闭校验）。每个 `.tar.gz` 内部也自带 `install.sh`，解压后运行 `sudo bash atom-<版本>/install.sh` 即可直接离线全新安装或升级。
+脚本支持 `--pkg <本地包或地址>`（等同环境变量 `ATOM_PKG`），其余环境变量：`ATOM_MIRRORS`（加速前缀，空格分隔，设成空串就只直连）、`ATOM_REPO`（owner/name）、`ATOM_SHA256`（包必须有的 sha256，`skip` 关闭校验）。`--pkg` 接受同版本的全量包或精简包。每个 `.tar.gz` 内部也自带 `install.sh`，解压后运行 `sudo bash atom-<版本>/install.sh` 即可安装或升级；离线环境用全量包（Telegram 频道发的就是全量包），精简包还要联网下载内核。
 
 ## 装到哪里
 
 ```text
 /opt/atom/
-  bin/      atomdns  sing-box  atom-installer
+  bin/      atomdns  atom-installer  sing-box 或 mihomo（只有用过的内核；升级只更新正在用的，其余删除）
   etc/      atom.nft  atom-gateway.nft（网关形态）  install.json  changes.json
   lib/      policy-route.sh
   data/     配置根（atomdns -d）：config_custom.yaml  sub_config/  webinfo/  sing-box/  ui/main/ …
@@ -73,7 +73,7 @@ systemd 服务定义位于 `/etc/systemd/system/`。使用"停用系统 DNS 占�
 
 ```bash
 go vet ./... && go test ./...        # 纯函数的测试，Mac 上就能跑
-scripts/build-package.sh --version 0.1.0 --atomdns-dir DIR   # 一次出四个包、install.sh、SHA256SUMS
+scripts/build-package.sh --version 0.1.0 --atomdns-dir DIR   # 六个平台的全量包、精简包、内核文件，install.sh、SHA256SUMS
 ```
 
 DIR 里是 atomdns 的发布产物 `atomdns-linux-<变体>.tar.gz` 和 `atom-webui.tar.gz`；包与变体对应：amd64←`amd64`、arm64←`arm64-gnu`、amd64-musl←`amd64-musl`、arm64-musl←`arm64`。`atom-installer` 和 mihomo 由脚本按架构编（静态，不带 cgo）。`install.sh.in` 是模板，`build-package.sh` 把版本和四个包的 sha256 写进去。包里的 `atom-installer` 是 Go 标准库写的单个静态文件，向导页面内嵌在里面（`web/index.html`）。
@@ -102,11 +102,11 @@ installer/scripts/build-package.sh --version 0.2.0 --atomdns-dir DIR \
   --signing-key /secure/path/atom-release.pem
 ```
 
-也可在发布环境设置 `ATOM_RELEASE_SIGNING_KEY_FILE`。私钥保存在发布环境，打包命令会把对应公钥嵌入安装器，为每个 `.tar.gz` 内部写入 `package-signature.json`（用于面板离线包上传验签），并生成 `atom-update-manifest.json`（用于面板在线升级验签）。将清单和四个原名安装包一同附在 `jasonxtt/atom` 的正式 `vX.Y.Z` Release 上，同时上传 `install.sh` 与 `SHA256SUMS`。面板通过上个已安装版本中的公钥验证签名，因此下一版须使用同一密钥签名。
+也可在发布环境设置 `ATOM_RELEASE_SIGNING_KEY_FILE`。私钥保存在发布环境，打包命令会把对应公钥嵌入安装器，为每个 `.tar.gz` 内部写入 `package-signature.json`（用于面板离线包上传验签），并生成 `atom-update-manifest.json`（用于面板在线升级验签）。将 `dist/` 里的全部文件附在 `jasonxtt/atom` 的正式 `vX.Y.Z` Release 上：每个平台的全量包 `atom-<版本>-linux-<平台>.tar.gz`（带全部内核，老版本在线升级、离线安装和 Telegram 用它）、精简包 `atom-<版本>-linux-<平台>-lite.tar.gz`（`install.sh` 和新版本在线升级用它）、内核文件 `atom-<版本>-kernel-<内核>-linux-<平台>.gz`，以及清单、`install.sh` 与 `SHA256SUMS`。清单登记全部文件的大小和 sha256，内核文件靠它校验。面板通过上个已安装版本中的公钥验证签名，因此下一版须使用同一密钥签名。
 
 ### 同步发布到 Telegram 频道
 
-由于官方 Bot HTTP API 单文件上传限制为 50 MB，而 Linux 安装包约 58–65 MB、容器包约 255 MB，仓库提供了基于 MTProto（Telethon + Bot Token，支持最大 2 GB）的自动发布工作流 `.github/workflows/publish-telegram.yml` 和脚本 `installer/scripts/publish-telegram.py`（同步发布 4 个 Linux 主机包 + 2 个 RouterOS 容器离线包）：
+由于官方 Bot HTTP API 单文件上传限制为 50 MB，而 Linux 安装包约 58–65 MB、容器包约 255 MB，仓库提供了基于 MTProto（Telethon + Bot Token，支持最大 2 GB）的自动发布工作流 `.github/workflows/publish-telegram.yml` 和脚本 `installer/scripts/publish-telegram.py`（同步发布 6 个 Linux 主机全量包 + 2 个 RouterOS 容器离线包）：
 
 - **自动联动发布**：在 GitHub 仓库 Secrets 配置 `TG_API_ID`、`TG_API_HASH`（来自 my.telegram.org）、`TG_BOT_TOKEN`（`@BotFather`，需将 Bot 设为频道管理员并授予发消息权限）与 `TG_CHANNEL`（频道 `@用户名` 或 `-100...` ID）。正式 Release 发布后运行 `.github/workflows/docker.yml`（默认 `publish_telegram=true`），会在上传容器 `.tar` 到 Release 后自动联动推送 6 个安装包到频道；也可在 Actions 中单独手动触发 `publish-telegram.yml`（支持 `dry_run` 演练）。
 - **本地手动发布**：

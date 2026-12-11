@@ -179,7 +179,9 @@ func CheckLegacyTor(p platform.Paths) error {
 }
 
 func (ins *Installer) ApplyUpgrade(st *platform.InstallState, oldProxy string, log platform.Logger) error {
-	if err := ins.InstallBinaries(log, CompareVersions(ins.Version, st.Version) < 0); err != nil {
+	backend, unit, _ := ins.Paths.ProxyService()
+	settings, _ := InstalledProxySettings(ins.Paths, st.PanelPort) // no mixed port: the download goes without it
+	if err := ins.InstallBinaries(log, CompareVersions(ins.Version, st.Version) < 0, backend, settings.MixedPort); err != nil {
 		return err
 	}
 	if err := ins.InstallData(st.PanelPort, log); err != nil {
@@ -195,7 +197,6 @@ func (ins *Installer) ApplyUpgrade(st *platform.InstallState, oldProxy string, l
 	if _, err := api.WaitStatus(60*time.Second, func(*APIStatus) bool { return true }); err != nil {
 		return fmt.Errorf("atomdns 的管理接口没有起来: %w", err)
 	}
-	backend, unit, _ := ins.Paths.ProxyService()
 	if platform.FileSHA256(ins.Paths.Bin(backend)) != oldProxy {
 		log.Logf("%s 程序变了，重启它", backend)
 		if err := ins.Paths.Init().Restart(log, unit); err != nil {
