@@ -439,9 +439,9 @@ function viewKernel() {
     <ul>${items.map(x => `<li>${x}</li>`).join('')}</ul>
   </label>`;
   return head('代理内核') + '<div class="topos k3">' +
+    kernel('mihomo', 'mihomo', ['节点组：手动、自动测速、故障转移、负载均衡', '支持订阅']) +
     kernel('sing-box', 'sing-box', ['节点组：手动、自动测速', '支持 naive 节点']) +
     kernel('sing-box-ref1nd', 'sing-box (reF1nd)', ['节点组：手动、自动测速、故障转移、负载均衡', '支持订阅和 naive 节点']) +
-    kernel('mihomo', 'mihomo', ['节点组：手动、自动测速、故障转移、负载均衡', '支持订阅']) +
     '</div>' + errOf('backend') + '<div class="lbl">安装后可在面板「设置 → 代理」切换。</div>';
 }
 
