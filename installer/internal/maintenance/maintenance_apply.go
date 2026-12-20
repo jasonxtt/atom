@@ -179,6 +179,7 @@ func (m *Service) update(st *platform.InstallState, job platform.MaintenanceJob,
 	if err := platform.ExtractTarGz(archive, stage); err != nil {
 		return err
 	}
+	_ = os.Remove(archive)
 	pkg := filepath.Join(stage, "atom-"+rel.Version)
 	var pkgManifest struct {
 		Version string `json:"version"`
