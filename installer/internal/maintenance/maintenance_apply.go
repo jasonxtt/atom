@@ -176,7 +176,7 @@ func (m *Service) update(st *platform.InstallState, job platform.MaintenanceJob,
 	if err := m.Change(func(job *platform.MaintenanceJob) { job.Phase = "validating" }); err != nil {
 		return err
 	}
-	if err := platform.ExtractTarGz(archive, stage); err != nil {
+	if err := platform.ExtractPackageArchive(archive, stage); err != nil {
 		return err
 	}
 	_ = os.Remove(archive)

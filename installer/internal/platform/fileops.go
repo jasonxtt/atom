@@ -11,10 +11,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
-// copyFileAtomic copies through a temporary file next to the target and renames, streaming (the programs are big).
+// CopyFileAtomic copies through a temporary file next to the target and renames, streaming (the programs are big).
+// The copy is on the disk before the rename: a power cut leaves the old file or the new one, not an empty one.
 func CopyFileAtomic(src, dst string, mode os.FileMode) error {
+	if err := copyFile(src, dst, mode, true); err != nil {
+		return err
+	}
+	_ = SyncDir(filepath.Dir(dst)) // the file is in place already
+	return nil
+}
+
+func copyFile(src, dst string, mode os.FileMode, durable bool) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -39,6 +49,11 @@ func CopyFileAtomic(src, dst string, mode os.FileMode) error {
 	if err := tmp.Chmod(mode); err != nil {
 		return fail(err)
 	}
+	if durable {
+		if err := tmp.Sync(); err != nil {
+			return fail(err)
+		}
+	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(name)
 		return err
@@ -61,64 +76,13 @@ func ProductOwned(rel string) bool {
 	return rel == "config_custom.yaml" || strings.HasPrefix(rel, "sub_config/") || rel == "rule/atom_catalog.json"
 }
 
-// extractTarGz unpacks a .tar.gz into dir, refusing anything that would land outside it.
-func ExtractTarGz(archive, dir string) error {
-	f, err := os.Open(archive)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-	tr := tar.NewReader(gz)
-	root := filepath.Clean(dir) + string(os.PathSeparator)
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dir, h.Name)
-		if target != filepath.Clean(dir) && !strings.HasPrefix(target, root) {
-			return fmt.Errorf("archive entry %q leaves the target directory", h.Name)
-		}
-		switch h.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(h.Mode)&0o755|0o644)
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(out, tr); err != nil {
-				out.Close()
-				return err
-			}
-			if err := out.Close(); err != nil {
-				return err
-			}
-		default:
-			// links and devices are not part of a WebUI package
-		}
-	}
-}
-
 const (
 	maxPackageExtractedBytes   int64 = 1 << 30 // 1 GiB uncompressed cap for uploaded packages
 	maxPackageExtractedEntries       = 4096
 )
 
-// extractPackageArchive unpacks an untrusted package .tar.gz with strict entry type, count, and size limits.
+// ExtractPackageArchive unpacks an untrusted .tar.gz (an uploaded package, or the WebUI in one) with strict entry
+// type, count, and size limits.
 func ExtractPackageArchive(archive, dir string) error {
 	f, err := os.Open(archive)
 	if err != nil {
@@ -196,7 +160,7 @@ func InstallWebUI(archive, dataDir string) error {
 	if err := os.MkdirAll(next, 0o755); err != nil {
 		return err
 	}
-	if err := ExtractTarGz(archive, next); err != nil {
+	if err := ExtractPackageArchive(archive, next); err != nil {
 		os.RemoveAll(next)
 		return err
 	}
@@ -220,31 +184,6 @@ func InstallWebUI(archive, dataDir string) error {
 	return nil
 }
 
-// copyTree copies dir src to dst (regular files and directories only).
-func CopyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		return CopyFileAtomic(path, target, info.Mode().Perm())
-	})
-}
-
 func FileSHA256(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -261,9 +200,13 @@ func FileSHA256(path string) string {
 // upgrade replaces the programs and the shipped configuration, keeps the data, and goes back to the
 // backup when the new version does not come up.
 
-// copyTreeExcept is copyTree without the path skip (and what is under it), and with the links kept as links: what
-// the reset deletes next, it has to have saved. Sockets and the like are runtime objects, not data.
+// CopyTree copies dir src to dst: regular files, directories, and links (kept as links). Sockets and the like are
+// runtime objects, not data.
+func CopyTree(src, dst string) error { return CopyTreeExcept(src, dst, "") }
+
+// CopyTreeExcept is CopyTree without the path skip (and what is under it). The files are flushed together at the end.
 func CopyTreeExcept(src, dst, skip string) error {
+	defer syscall.Sync()
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -296,7 +239,7 @@ func CopyTreeExcept(src, dst, skip string) error {
 		if err != nil {
 			return err
 		}
-		return CopyFileAtomic(path, target, info.Mode().Perm())
+		return copyFile(path, target, info.Mode().Perm(), false)
 	})
 }
 

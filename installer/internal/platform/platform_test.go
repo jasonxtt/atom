@@ -128,8 +128,36 @@ func TestInstallWebUI(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(data, "ui/main/index.html")); string(b) != "v2" {
 		t.Error("a refused package leaves the installed UI alone")
 	}
-	if err := platform.ExtractTarGz(testutil.MakeTarGz(t, map[string]string{"../evil": "x"}), t.TempDir()); err == nil {
+	if err := platform.ExtractPackageArchive(testutil.MakeTarGz(t, map[string]string{"../evil": "x"}), t.TempDir()); err == nil {
 		t.Error("a path that leaves the directory must be refused")
+	}
+}
+
+func TestCopyTreeKeepsLinksAndSkips(t *testing.T) {
+	src, dst := t.TempDir(), filepath.Join(t.TempDir(), "copy")
+	for name, body := range map[string]string{"a/b.txt": "x", "kept/c.txt": "y"} {
+		if err := platform.WriteFileAtomic(filepath.Join(src, name), []byte(body), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("b.txt", filepath.Join(src, "a/link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := platform.CopyTree(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := os.Readlink(filepath.Join(dst, "a/link")); err != nil || to != "b.txt" {
+		t.Errorf("link: %q %v", to, err)
+	}
+	if info, err := os.Stat(filepath.Join(dst, "a/b.txt")); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("file: %v %v", info, err)
+	}
+	part := filepath.Join(t.TempDir(), "part")
+	if err := platform.CopyTreeExcept(src, part, filepath.Join(src, "kept")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(part, "kept")); !os.IsNotExist(err) {
+		t.Errorf("the skipped path was copied: %v", err)
 	}
 }
 
