@@ -53,8 +53,9 @@ func SyncNft(p Paths, starting, loadAtom bool, backend string) error {
 	// sing-box can start before AtomDNS, including during upgrades from a
 	// version whose live table has no output set yet.
 	batch.WriteString("add table inet atom\nadd set inet atom output_fakeip4 { type ipv4_addr; flags interval; }\n")
-	batch.WriteString("flush set inet atom output_fakeip4\n")
-	if err := config.appendFakeIP(&batch); err != nil {
+	batch.WriteString("add set inet atom quic_fakeip4 { type ipv4_addr; flags interval; }\n")
+	batch.WriteString("flush set inet atom output_fakeip4\nflush set inet atom quic_fakeip4\n")
+	if err := config.appendFakeIP(&batch, blockQUIC(p)); err != nil {
 		return err
 	}
 	if state.Topology == "gateway" {
@@ -161,7 +162,18 @@ func parseMihomoPorts(raw json.RawMessage) []uint16 {
 	return ports
 }
 
-func (config ProxyNftConfig) appendFakeIP(batch *strings.Builder) error {
+// blockQUIC is the panel's block_quic setting; the generated proxy configuration does not hold it.
+// An unreadable file counts as off (as in ProxyService): this switch must not keep the network down.
+func blockQUIC(p Paths) bool {
+	var state struct {
+		Settings struct {
+			BlockQUIC bool `json:"block_quic"`
+		} `json:"settings"`
+	}
+	return ReadJSON(filepath.Join(p.Data(), "webinfo", "atom_proxy.json"), &state) == nil && state.Settings.BlockQUIC
+}
+
+func (config ProxyNftConfig) appendFakeIP(batch *strings.Builder, blockQUIC bool) error {
 	for _, server := range config.DNS.Servers {
 		if server.Type != "fakeip" || server.Range == "" {
 			continue
@@ -170,6 +182,9 @@ func (config ProxyNftConfig) appendFakeIP(batch *strings.Builder) error {
 			return fmt.Errorf("nftables FakeIP 网段：%w", err)
 		}
 		fmt.Fprintf(batch, "add element inet atom output_fakeip4 { %s }\n", strings.TrimSpace(server.Range))
+		if blockQUIC {
+			fmt.Fprintf(batch, "add element inet atom quic_fakeip4 { %s }\n", strings.TrimSpace(server.Range))
+		}
 	}
 	return nil
 }

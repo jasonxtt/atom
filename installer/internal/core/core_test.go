@@ -28,7 +28,8 @@ func TestRenderNft(t *testing.T) {
 		`iifname != { "ens34", "ens35" } return`,
 		"fib daddr type { local, broadcast, multicast } return",
 		"meta nfproto ipv4 meta l4proto tcp redirect to :7892\n",
-		"ct direction reply return\n\t\tmeta nfproto ipv4 meta l4proto udp tproxy ip to :7893 meta mark set 0x233 accept\n",
+		"fib daddr type { local, broadcast, multicast } return\n\t\tip daddr @quic_fakeip4 udp dport 443 redirect to :1\n",
+		"ct direction reply return\n\t\tip daddr @quic_fakeip4 udp dport 443 ct state new return\n\t\tmeta nfproto ipv4 meta l4proto udp tproxy ip to :7893 meta mark set 0x233 accept\n",
 		"delete table inet atom",
 		`iifname "lo" meta mark 0x233 ip daddr @output_fakeip4 meta l4proto udp ct direction original counter tproxy ip to :7893 accept`,
 		"ip daddr @output_fakeip4 meta l4proto tcp ct direction original counter redirect to :7892",
@@ -488,11 +489,53 @@ func TestNftTracksFakeIPRangeAndMixedPortChanges(t *testing.T) {
 				t.Errorf("missing %q in %s", want, batch)
 			}
 		}
-		if !strings.Contains(string(batch), "flush set inet atom output_fakeip4\nadd element inet atom output_fakeip4 { "+pool+" }\n") {
+		if !strings.Contains(string(batch), "flush set inet atom output_fakeip4\nflush set inet atom quic_fakeip4\nadd element inet atom output_fakeip4 { "+pool+" }\n") {
 			t.Errorf("expected atomic replacement of the FakeIP range: %s", batch)
 		}
 		if strings.Contains(string(batch), "flush set inet atom_wan") != starting {
 			t.Errorf("live reload must retain previously protected ports: %s", batch)
+		}
+	}
+}
+
+func TestNftFollowsTheQUICSwitch(t *testing.T) {
+	p := platform.Paths{Root: t.TempDir()}
+	batchFile := p.Run("batch")
+	t.Setenv("ATOM_TEST_NFT_BATCH", batchFile)
+	nft := p.Bin("nft")
+	if err := platform.WriteFileAtomic(nft, []byte("#!/bin/sh\ncat > \"$ATOM_TEST_NFT_BATCH\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := platform.WriteJSON(p.State(), platform.InstallState{Topology: "bypass", NftBin: nft}); err != nil {
+		t.Fatal(err)
+	}
+	config := `{"dns":{"servers":[{"type":"fakeip","inet4_range":"28.0.0.0/8"}]}}`
+	if err := platform.WriteFileAtomic(filepath.Join(p.Data(), "sing-box", "config.json"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		state string
+		on    bool
+	}{
+		{`{"settings":{"block_quic":true}}`, true},
+		{`{"settings":{}}`, false},
+		{`{broken`, false},
+	} {
+		if err := platform.WriteFileAtomic(filepath.Join(p.Data(), "webinfo", "atom_proxy.json"), []byte(c.state), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := platform.SyncNft(p, false, false, ""); err != nil {
+			t.Fatal(err)
+		}
+		batch, err := os.ReadFile(batchFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(batch), "flush set inet atom quic_fakeip4\n") {
+			t.Errorf("%s: the old range must go: %s", c.state, batch)
+		}
+		if strings.Contains(string(batch), "add element inet atom quic_fakeip4 { 28.0.0.0/8 }\n") != c.on {
+			t.Errorf("%s: want blocked %v: %s", c.state, c.on, batch)
 		}
 	}
 }

@@ -48,11 +48,20 @@ table inet atom {
 		flags interval
 	}
 
-	# TCP: redirect to sing-box redirect-in (7892).
+	# The FakeIP range while QUIC is refused (the block_quic setting), else empty.
+	set quic_fakeip4 {
+		type ipv4_addr
+		flags interval
+	}
+
+	# TCP: redirect to sing-box redirect-in (7892). New QUIC flows to a refused range go to a
+	# local port nobody listens on: the client gets port unreachable and falls back to TCP.
+	# (reject in prerouting needs Linux 5.9; RouterOS has 5.6.)
 	chain prerouting_tcp {
 		type nat hook prerouting priority dstnat; policy accept;
 		iifname != { %[1]s } return
 		fib daddr type { local, broadcast, multicast } return
+		ip daddr @quic_fakeip4 udp dport 443 %[3]sredirect to :1
 		meta nfproto ipv4 meta l4proto tcp %[3]sredirect to :7892
 	}
 
@@ -64,6 +73,7 @@ table inet atom {
 		iifname != { %[1]s } return
 		fib daddr type { local, broadcast, multicast } return
 		ct direction reply return
+		ip daddr @quic_fakeip4 udp dport 443 ct state new return
 		meta nfproto ipv4 meta l4proto udp %[3]stproxy ip to :7893 meta mark set %[2]s accept
 	}
 
