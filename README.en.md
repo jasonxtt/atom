@@ -98,9 +98,9 @@ atom also runs as a container (single-NIC side router). Download `atom-<version>
 |---|---|
 | [jasonxtt/atom](https://github.com/jasonxtt/atom) (this one) | Installer, packaging, docs; pins the ones below as submodules |
 | [jasonxtt/atom-core](https://github.com/jasonxtt/atom-core) (`atomdns/`) | atom branch of AtomDNS: DNS, rule table, nodes and groups, core config, management API, web UI |
-| [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box) (`sing-box/`) | sing-box v1.14.4 with the FakeIP outbound binding patch |
-| [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box), branch `atom/ref1nd` (`sing-box-ref1nd/`) | [reF1nd/sing-box](https://github.com/reF1nd/sing-box) v1.14.9-reF1nd with the same patch |
-| [jasonxtt/mihomo](https://github.com/jasonxtt/mihomo) (`mihomo/`) | mihomo v1.19.34 with the same patch |
+| [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box) (`sing-box/`) | sing-box v1.14.11 with the FakeIP outbound binding patch |
+| [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box), branch `atom/ref1nd` (`sing-box-ref1nd/`) | [reF1nd/sing-box](https://github.com/reF1nd/sing-box) v1.14.11-reF1nd with the same patch |
+| [jasonxtt/mihomo](https://github.com/jasonxtt/mihomo) (`mihomo/`) | mihomo v1.19.36 with the same patch |
 
 ## Acknowledgements
 

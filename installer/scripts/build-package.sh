@@ -14,7 +14,7 @@
 #   amd64-musl <- amd64-musl,  amd64-v3-musl <- amd64-v3-musl,  arm64-musl <- arm64
 # atom-installer is static (CGO_ENABLED=0, GOAMD64=v1 for amd64), one build per base architecture, so even on a
 # non-v3 host it runs cleanly to report an error instead of crashing with SIGILL.
-# mihomo is static (CGO_ENABLED=0), built for amd64 (GOAMD64=v1), amd64-v3 (GOAMD64=v3), and arm64.
+# mihomo is static (CGO_ENABLED=0) with the upstream release tag with_gvisor (Tailscale nodes need it), built for amd64 (GOAMD64=v1), amd64-v3 (GOAMD64=v3), and arm64.
 # sing-box without --sing-box-bin is cross-compiled here the same way, without the naive outbound (for development).
 # With --sing-box-bin DIR it is taken from DIR/sing-box-<package> (one per package, built with naive on the Linux
 # build host by build-sing-box.sh, which also writes DIR/sing-box-commit); the commit must match --sing-box-dir.
@@ -169,7 +169,7 @@ for target in amd64:amd64:v1 amd64-v3:amd64:v3 arm64:arm64:; do
     -ldflags "-s -w -X github.com/sagernet/sing-box/constant.Version=$REF1ND_VERSION $(cat release/LDFLAGS)" \
     -o "$STAGE/build/$buildkey/sing-box-ref1nd" ./cmd/sing-box)
   (cd "$MIHOMO_DIR" && env CGO_ENABLED=0 GOOS=linux GOARCH="$arch" ${goamd64:+GOAMD64="$goamd64"} \
-    go build -trimpath \
+    go build -trimpath -tags with_gvisor \
     -ldflags "-s -w -X github.com/metacubex/mihomo/constant.Version=$MIHOMO_VERSION" \
     -o "$STAGE/build/$buildkey/mihomo" .)
 done

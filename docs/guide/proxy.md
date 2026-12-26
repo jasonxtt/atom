@@ -6,13 +6,39 @@
 
 | 格式 | 说明 |
 |---|---|
-| 分享链接 | 每行一个：`vless://`、`vmess://`、`trojan://`、`ss://`、`hysteria2://`（`hy2://`）、`tuic://`、`anytls://`、`socks://` |
-| Clash / mihomo YAML | 整份配置、`proxies` 列表或单个节点都可以。还支持 snell、ssh、hysteria、wireguard |
+| 分享链接 | 每行一个：`vless://`、`vmess://`、`trojan://`、`ss://`、`hysteria2://`（`hy2://`）、`tuic://`、`anytls://`、`socks://`、`ssr://`、`mierus://` |
+| Clash / mihomo YAML | 整份配置、`proxies` 列表或单个节点都可以。还支持 naive、snell、ssh、hysteria、wireguard，以及下面「仅 mihomo 能用的节点」 |
 | sing-box JSON | 单个 outbound、数组或整份配置（只取代理类型的 outbound） |
 
 批量导入要么全部成功，要么全部不导入：只要有一项转换失败，就整批拒绝，错误信息会指出是第几项。
 
 为了安全，面板不会回显节点的密码、UUID、私钥这类凭据。修改节点名称不影响连接；要改连接参数，需要重新粘贴整个节点。
+
+### 仅 mihomo 能用的节点
+
+这些节点能导入和保存，但只在 mihomo 内核下生效，在 sing-box 下显示为不可用：
+
+- 分享链接或 Clash YAML：SSR、Mieru、使用 XHTTP 传输或 VLESS 加密（`encryption`）的 VLESS；
+- 只能用 Clash YAML：Tailscale、OpenVPN、MASQUE、ZeroTier、EasyTier、TrustTunnel、Sudoku、ShadowQUIC、GOST Relay。
+
+YAML 的写法以 [mihomo 的示例配置](https://github.com/MetaCubeX/mihomo/blob/Meta/docs/config.yaml) 为准。XHTTP 链接的 `extra` 里有 `downloadSettings`（上下行分离）时不能导入，要改用 YAML。
+
+### Tailscale 节点
+
+```yaml
+- name: 我的 Tailscale
+  type: tailscale
+  hostname: atom
+  auth-key: tskey-auth-…
+  udp: true
+```
+
+`auth-key` 在 Tailscale 管理后台生成。登录状态保存在 mihomo 数据目录的 `tailscale` 目录里；添加多个 Tailscale 节点时，给每个节点写不同的 `state-dir`。要让普通网站也从 Tailscale 出去，再写上 `exit-node`（出口设备的 Tailscale IP）；不写时，Tailscale 网络以外的地址会连接失败。
+
+访问 Tailscale 里的设备：
+
+- **用域名**：建一条规则，把 `ts.net` 后缀代理到包含这个节点的组，域名由 Tailscale 自己的 DNS 解析；
+- **用 IP**：建一条规则，把目标 IP 网段 `100.64.0.0/10` 代理到这个组，并在主路由上把这个网段指向 atom（见 [安装和接入](install.md)）。
 
 ### 前置代理（链式代理）
 
@@ -75,7 +101,8 @@
 |---|---|---|
 | 订阅 | 不支持 | 支持 |
 | fallback、load-balance 组 | 不支持 | 支持 |
-| naive、独立的 shadowtls 节点 | 支持 | 不支持 |
+| 独立的 shadowtls 节点 | 支持 | 不支持 |
+| Tailscale、SSR、Mieru、VLESS XHTTP 等[节点](#仅-mihomo-能用的节点) | 不支持 | 支持 |
 
 切换前，面板会列出受影响的内容，确认后才执行：
 

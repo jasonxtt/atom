@@ -96,9 +96,9 @@ curl -fsSL https://github.com/jasonxtt/atom/releases/latest/download/install.sh 
 |---|---|
 | [jasonxtt/atom](https://github.com/jasonxtt/atom)（本仓库） | 安装器、打包脚本、文档；用子模块固定下面几个仓库的配套版本 |
 | [jasonxtt/atom-core](https://github.com/jasonxtt/atom-core)（`atomdns/`） | AtomDNS 的 atom 分支：DNS、规则表、节点和节点组、生成内核配置、管理 API、WebUI |
-| [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box)（`sing-box/`） | sing-box v1.14.4，加上 FakeIP 出口绑定补丁 |
-| [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box) 的 `atom/ref1nd` 分支（`sing-box-ref1nd/`） | [reF1nd/sing-box](https://github.com/reF1nd/sing-box) v1.14.9-reF1nd，加上同一套 FakeIP 出口绑定补丁 |
-| [jasonxtt/mihomo](https://github.com/jasonxtt/mihomo)（`mihomo/`） | mihomo v1.19.34，加上同一套 FakeIP 出口绑定补丁 |
+| [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box)（`sing-box/`） | sing-box v1.14.11，加上 FakeIP 出口绑定补丁 |
+| [jasonxtt/sing-box](https://github.com/jasonxtt/sing-box) 的 `atom/ref1nd` 分支（`sing-box-ref1nd/`） | [reF1nd/sing-box](https://github.com/reF1nd/sing-box) v1.14.11-reF1nd，加上同一套 FakeIP 出口绑定补丁 |
+| [jasonxtt/mihomo](https://github.com/jasonxtt/mihomo)（`mihomo/`） | mihomo v1.19.36，加上同一套 FakeIP 出口绑定补丁 |
 
 ## 致谢
 
